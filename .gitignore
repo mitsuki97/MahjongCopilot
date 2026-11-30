@@ -3,6 +3,7 @@ dist/
 build/
 .env
 .venv/
+.venv-test/
 venv/
 .vscode/
 .idea/
