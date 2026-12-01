@@ -113,25 +113,29 @@ class GameBrowser:
             disable_extensions_except_args = "--disable-extensions-except=" + ",".join(extensions_list)
             load_extension_args = "--load-extension=" + ",".join(extensions_list)
 
-        LOGGER.info('Starting Chromium, viewport=%dx%d, proxy=%s', self.width, self.height, proxy)
+        LOGGER.info('Starting Chromium, viewport=%dx%d, proxy=%s, fullscreen=%s',
+                    self.width, self.height, proxy, fullscreen)
+        # 全屏策略：不用 --kiosk + viewport=None（在本机多显示器环境下 kiosk 不生效、
+        # 窗口只有 864x569），改为显式 viewport + --start-maximized/--window-size。
+        # HUD 几何与 viewport 都用同一个配置尺寸，保证悬浮窗布局与预览一致。
+        common_args = ["--noerrdialogs", "--no-sandbox", "--force-device-scale-factor=1"]
+        if fullscreen:
+            # --start-maximized 在多显示器/虚拟屏下会被窗口管理器限制成小尺寸，
+            # 只用 --window-size 精确指定；viewport 也设为同尺寸，HUD 几何一致。
+            common_args += [f"--window-size={self.width},{self.height}",
+                            "--window-position=0,0"]
+        viewport = {'width': self.width, 'height': self.height}
         with sync_playwright() as playwright:
             if enable_chrome_ext:
                 try:
-                    # Initilize browser
                     chromium = playwright.chromium
                     self.context = chromium.launch_persistent_context(
                         user_data_dir=utils.sub_folder(Folder.BROWSER_DATA),
                         headless=False,
-                        viewport=(None if fullscreen else {'width': self.width, 'height': self.height}),
+                        viewport=viewport,
                         proxy=proxy_object,
                         ignore_default_args=["--enable-automation"],
-                        args=(["--kiosk"] if fullscreen else []) + [
-                            "--noerrdialogs",
-                            "--no-sandbox",
-                            "--force-device-scale-factor=1",
-                            disable_extensions_except_args,
-                            load_extension_args
-                        ]
+                        args=common_args + [disable_extensions_except_args, load_extension_args]
                     )
                 except Exception as e:
                     self.last_error = str(e)
@@ -139,15 +143,14 @@ class GameBrowser:
                     return
             else:
                 try:
-                    # Initilize browser
                     chromium = playwright.chromium
                     self.context = chromium.launch_persistent_context(
                         user_data_dir=utils.sub_folder(Folder.BROWSER_DATA),
                         headless=False,
-                        viewport=(None if fullscreen else {'width': self.width, 'height': self.height}),
+                        viewport=viewport,
                         proxy=proxy_object,
                         ignore_default_args=["--enable-automation"],
-                        args=(["--kiosk"] if fullscreen else []) + ["--noerrdialogs", "--no-sandbox", "--force-device-scale-factor=1"]
+                        args=common_args
                     )
                 except Exception as e:
                     self.last_error = str(e)
@@ -158,15 +161,12 @@ class GameBrowser:
                 self.page = self.context.new_page()
                 self.setup_detail_toggle()
                 self.page.goto(url)
+                # 注意：fullscreen 时 Playwright 的 viewport=None 会用窗口默认尺寸，
+                # 之前这里读 innerWidth 同步会把 HUD 几何改成 1280x720 导致悬浮窗布局错乱。
+                # 现在保持 self.width/self.height 为配置值，HUD 按配置尺寸绘制。
                 if fullscreen:
-                    try:
-                        size = self.page.evaluate(
-                            "() => [window.innerWidth, window.innerHeight]")
-                        if size and size[0] > 0 and size[1] > 0:
-                            self.width, self.height = int(size[0]), int(size[1])
-                            LOGGER.info('Fullscreen viewport synced: %dx%d', self.width, self.height)
-                    except Exception as _e:
-                        LOGGER.warning('Could not read fullscreen viewport size: %s', _e)
+                    LOGGER.info('Fullscreen mode: HUD uses configured size %dx%d',
+                                self.width, self.height)
             except Exception as e:
                 self.last_error = str(e)
                 LOGGER.error('Error opening page. Check if certificate is installed. \n%s',e)
