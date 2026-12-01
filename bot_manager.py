@@ -59,6 +59,10 @@ class BotManager:
         # 规则预警引擎
         self.warning_engine = WarningEngine(enabled=True)
         self.current_warnings:list = []      # 最近一次评估结果（供桌面详情区读取）
+        # Rust mjai Bot 状态快照：必须在 bot 线程读取并转存为纯数据，
+        # GUI 线程只读此快照，绝不碰 mjai_bot.state（否则 "Already mutably borrowed"）
+        self._state_snapshot:dict = {}
+        self._snapshot_lock = threading.Lock()
         # 运行时 MITM/Vision 模式切换请求（GUI 线程设置，bot 线程执行）
         self.pending_mode_switch:bool | None = None
 
@@ -563,6 +567,8 @@ class BotManager:
                     self.game_exception = e
                     self._process_end_game()   # clear state; idempotent guard prevents double cleanup
                     return
+                # 在 bot 线程即时转存 mjai 状态快照，供 GUI 线程安全读取（预警/分析）
+                self._refresh_state_snapshot()
                 # F7 复盘：录制该消息；若 AI 给出了打牌推荐则记下，供采纳率统计
                 if getattr(self.st, 'enable_replay', False):
                     try:
@@ -616,6 +622,31 @@ class BotManager:
         else:           # move mouse around randomly
             self.automation.automate_idle_mouse_move(0.05)
         
+    def _refresh_state_snapshot(self):
+        """在 bot 线程读取 mjai_bot.state 并转存为纯 Python 数据。
+        GUI 线程只读快照，避免跨线程触碰 Rust 对象导致 Already mutably borrowed。"""
+        snap = {}
+        gs = self.game_state
+        mjai_bot = getattr(self.bot, 'mjai_bot', None) if self.bot else None
+        if gs is None or mjai_bot is None:
+            with self._snapshot_lock:
+                self._state_snapshot = snap
+            return
+        try:
+            st = mjai_bot.state          # 只在 bot 线程访问
+            snap['tehai'] = list(getattr(st, 'tehai', []))
+            snap['at_furiten'] = bool(getattr(st, 'at_furiten', False))
+            snap['self_riichi_accepted'] = bool(getattr(st, 'self_riichi_accepted', False))
+        except Exception as e:
+            LOGGER.debug('state snapshot read failed: %s', e)
+        with self._snapshot_lock:
+            self._state_snapshot = snap
+
+    def _get_state_snapshot(self) -> dict:
+        """GUI 线程安全读取状态快照（纯数据副本）。"""
+        with self._snapshot_lock:
+            return dict(self._state_snapshot)
+
     def _process_end_game(self):
         # End game processes (idempotent: may be called from both the END frame and
         # the is_game_ended check after processing a game message)
@@ -653,12 +684,9 @@ class BotManager:
         if gs is None or gs.kyoku_state is None:
             return None
         ks = gs.kyoku_state
-        # 自家手牌 34 数组 + 向听/进张
-        hand34 = []
-        mjai_bot = getattr(self.bot, 'mjai_bot', None) if self.bot else None
-        st = getattr(mjai_bot, 'state', None) if mjai_bot else None
-        if st is not None and len(getattr(st, 'tehai', [])) == 34:
-            hand34 = list(st.tehai)
+        # 自家手牌 34 数组 + 向听/进张（只读 bot 线程转存的快照，不碰 Rust 对象）
+        snap = self._get_state_snapshot()
+        hand34 = list(snap.get('tehai', [])) if len(snap.get('tehai', [])) == 34 else []
         if not hand34:
             hand34 = analyze.tiles_to_34((ks.my_tehai or []) + ([ks.my_tsumohai] if ks.my_tsumohai else []))
         shanten = analyze.shanten(hand34) if hand34 else 8
@@ -677,7 +705,7 @@ class BotManager:
             dora_indicators=list(ks.doras_ms),
             scores=list(gs.player_scores or [25000]*4),
             my_hand34=hand34, my_shanten=shanten, my_ukeire=uke,
-            furiten=bool(getattr(st, 'at_furiten', False)) if st is not None else False,
+            furiten=bool(snap.get('at_furiten', False)),
         )
 
     def _evaluate_warnings(self):
@@ -721,15 +749,10 @@ class BotManager:
             if gi is None or gs is None:
                 return []
             ks = gs.kyoku_state
-            # 自家 34 手牌：优先用 mjai Bot 的 state.tehai（含 14 张摸牌）
-            hand34 = None
-            if self.bot is not None:
-                mjai_bot = getattr(self.bot, 'mjai_bot', None)
-                if mjai_bot is not None:
-                    st = getattr(mjai_bot, 'state', None)
-                    if st is not None:
-                        hand34 = list(getattr(st, 'tehai', []))
-            if not hand34 or len(hand34) != 34:
+            # 自家 34 手牌：只读 bot 线程转存的快照（含 14 张摸牌），不碰 Rust 对象
+            snap = self._get_state_snapshot()
+            hand34 = list(snap.get('tehai', [])) if len(snap.get('tehai', [])) == 34 else None
+            if not hand34:
                 hand34 = analyze.tiles_to_34((ks.my_tehai or []) + ([ks.my_tsumohai] if ks.my_tsumohai else []))
             # 可见牌 = 自己手牌 + 各家牌河 + 自己副露
             visible = list(hand34)
