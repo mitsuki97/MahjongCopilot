@@ -676,6 +676,13 @@ class GameState:
         except Exception as e:
             LOGGER.error("Bot react error: %s", e, exc_info=True)
             output_reaction = None
+        # 影子模型回调：只观察，不影响主 bot 的动作（异步、失败静默）
+        shadow_cb = getattr(self, 'shadow_feed', None)
+        if shadow_cb:
+            try:
+                shadow_cb(list(self.mjai_pending_input_msgs), output_reaction)
+            except Exception as e:
+                LOGGER.debug('Shadow feed failed: %s', e)
         self.mjai_pending_input_msgs = [] # clear intput queue
         
         if output_reaction is None:

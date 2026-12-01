@@ -56,6 +56,8 @@ class Settings:
         self.hud_show_danger:bool = self._get_value("hud_show_danger", True, self.valid_bool)
         self.hud_show_suit_warning:bool = self._get_value("hud_show_suit_warning", True, self.valid_bool)
         self.hud_show_score:bool = self._get_value("hud_show_score", False, self.valid_bool)
+        # 实时胜率/顺位概率估计（本地启发式，非在线服务）
+        self.hud_show_winrate:bool = self._get_value("hud_show_winrate", True, self.valid_bool)
         self.hud_data_mode:str = self._get_value("hud_data_mode", "realtime", self.valid_hud_data_mode)
         self.enable_replay:bool = self._get_value("enable_replay", True, self.valid_bool)
         self.enable_warning_engine:bool = self._get_value("enable_warning_engine", True, self.valid_bool)
@@ -74,9 +76,14 @@ class Settings:
         self.akagi_ot_url:str = self._get_value("akagi_ot_url", "")
         self.akagi_ot_apikey:str = self._get_value("akagi_ot_apikey", "")
         # for mjapi
-        self.mjapi_url:str = self._get_value("mjapi_url", "https://mjai.7xcnnw11phu.eu.org", self.valid_url)
+        self.mjapi_url:str = self._get_value("mjapi_url", "http://127.0.0.1:4001", self.valid_url)
         self.mjapi_user:str = self._get_value("mjapi_user", "")
         self.mjapi_secret:str = self._get_value("mjapi_secret", "")
+        # 官方试用码（留空则走自动注册）；本地自托管服务无需试用码
+        self.mjapi_trial_code:str = self._get_value("mjapi_trial_code", "")
+        # 影子模式：仅提示不出牌，对比在线/自托管端点与本地模型分歧
+        self.shadow_mjapi_enabled:bool = self._get_value("shadow_mjapi_enabled", False, self.valid_bool)
+        self.shadow_mjapi_url:str = self._get_value("shadow_mjapi_url", "http://127.0.0.1:4001", self.valid_url)
         self.mjapi_models:list = self._get_value("mjapi_models",[])
         self.mjapi_model_select:str = self._get_value("mjapi_model_select","baseline")
         

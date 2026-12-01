@@ -86,6 +86,10 @@ class LanStr:
     HUD_SHOW_DANGER = "Show Discard Danger"
     HUD_SHOW_SUIT_WARNING = "Show Suit Warning (Honitsu/Chinitsu)"
     HUD_SHOW_SCORE = "Show Score Estimate (rough)"
+    HUD_SHOW_WINRATE = "Show Win / Placement Rates (rough)"
+    MJAPI_TRIAL_CODE = "MJAPI trial code (blank=auto register)"
+    SHADOW_MJAPI = "Shadow online model (hint only, no play)"
+    SHADOW_MJAPI_URL = "Shadow endpoint URL"
     HUD_DATA_MODE = "Analysis Mode"
     HUD_DATA_MODES = ["Realtime", "Replay only", "Off"]
     ENABLE_REPLAY = "Save Game Logs for Replay"
@@ -246,6 +250,10 @@ class LanStrZHS(LanStr):
     HUD_SHOW_DANGER = "显示舍牌危险度"
     HUD_SHOW_SUIT_WARNING = "显示花色预警(清一色/混一色)"
     HUD_SHOW_SCORE = "显示得点估计(粗略)"
+    HUD_SHOW_WINRATE = "显示胜率/顺位概率(粗略)"
+    MJAPI_TRIAL_CODE = "MJAPI 试用码(留空=自动注册)"
+    SHADOW_MJAPI = "影子在线模型(仅提示不出牌)"
+    SHADOW_MJAPI_URL = "影子端点 URL"
     HUD_DATA_MODE = "分析模式"
     HUD_DATA_MODES = ["实时", "仅复盘", "关闭"]
     ENABLE_REPLAY = "保存牌谱供复盘"

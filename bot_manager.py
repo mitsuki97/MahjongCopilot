@@ -12,6 +12,7 @@ import struct
 from game.browser import GameBrowser
 from game.game_state import GameState
 from game import analyzer as analyze
+from game import winrate as winrate_mod
 from game.warning_rules import BoardView, WarningEngine
 from vision_launcher import VisionLauncher
 from game.automation import Automation, UiState, JOIN_GAME, END_GAME
@@ -65,6 +66,13 @@ class BotManager:
         self._snapshot_lock = threading.Lock()
         # 运行时 MITM/Vision 模式切换请求（GUI 线程设置，bot 线程执行）
         self.pending_mode_switch:bool | None = None
+
+        # 胜率估计缓存（按局面签名，避免每帧蒙特卡洛）
+        self._winrate_cache_sig = None
+        self._winrate_cache_line = None
+        # 影子在线模型（仅提示不出牌）
+        self.shadow_bot = None
+        self._shadow_line = ''
 
         # F7 复盘：最近一次 AI 推荐的打牌（用于统计建议采纳率）
         self._last_ai_recommend:str = None
@@ -541,6 +549,18 @@ class BotManager:
                     LOGGER.info("Game Started. Game Flow ID=%s", msg.flow_id)
                     self.game_flow_id = msg.flow_id
                     self.game_state = GameState(self.bot)    # create game state with bot
+                    # 影子在线模型：仅对比建议，不出牌（可在设置关闭）
+                    if getattr(self.st, 'shadow_mjapi_enabled', False):
+                        try:
+                            from bot.mjapi.shadow import ShadowMjapi
+                            self.shadow_bot = ShadowMjapi(
+                                getattr(self.st, 'shadow_mjapi_url', 'http://127.0.0.1:4001'),
+                                self.game_state.seat,
+                                on_result=lambda line: setattr(self, '_shadow_line', line))
+                            self.game_state.shadow_feed = self.shadow_bot.feed
+                        except Exception as e:
+                            LOGGER.debug('Shadow bot init failed: %s', e)
+                            self.shadow_bot = None
                     try:
                         self.game_state.input(liqimsg)      # authGame -> mjai:start_game, no reaction
                     except Exception as e:
@@ -665,6 +685,14 @@ class BotManager:
             except Exception as e:
                 LOGGER.debug('Replay end failed: %s', e)
         self.game_state = None
+        # 影子模型随对局结束清理
+        if self.shadow_bot:
+            try:
+                self.shadow_bot.close()
+            except Exception:
+                pass
+            self.shadow_bot = None
+        self._shadow_line = ''
         if self.browser:    # fix for corner case
             self.browser.overlay_clear_guidance()
         self.game_exception = None
@@ -792,6 +820,35 @@ class BotManager:
                 sc = analyze.score_estimate(hand34, [], ks.doras_ms,
                                             is_riichi=ks.self_in_reach)
                 lines.append(f"💰 {sc['estimate']} ({'+'.join(sc['roles']) or '无役'})")
+            # 实时胜率 / 顺位概率（本地启发式估计，非在线服务）
+            if getattr(self.st, 'hud_show_winrate', True):
+                reaction_now = self.get_pending_reaction()
+                discard = (reaction_now.get('pai') if reaction_now
+                           and reaction_now.get('type') == MjaiType.DAHAI else None)
+                # 模型置信度：直接取 meta_options 的 softmax 权重（无需联网）
+                if reaction_now and reaction_now.get('meta_options'):
+                    top = reaction_now['meta_options'][0]
+                    lines.append(f"🧠 模型置信 {top[1]*100:.0f}% ({top[0]})")
+                board = self._build_board_view()
+                # 蒙特卡洛较贵，按局面签名缓存，避免每帧重复计算
+                sig = (
+                    tuple(hand34), tuple(ks.player_scores or []),
+                    ks.kyoku, ks.honba, ks.turn, tuple(ks.player_reach),
+                    discard, getattr(self.st, 'hud_show_winrate', True),
+                )
+                if getattr(self, '_winrate_cache_sig', None) != sig:
+                    self._winrate_cache_sig = sig
+                    self._winrate_cache_line = winrate_mod.format_winrate_line(
+                        winrate_mod.winrate_estimate(
+                            board, discard_tile=discard,
+                            kyoku=ks.kyoku, honba=ks.honba or 0))
+                wr_line = getattr(self, '_winrate_cache_line', None)
+                if wr_line:
+                    lines.append(wr_line)
+                # 影子模型分歧（仅提示，不影响出牌）
+                shadow_line = getattr(self, '_shadow_line', '')
+                if shadow_line:
+                    lines.append(shadow_line)
         except Exception as e:
             LOGGER.debug('Analysis lines failed: %s', e)
         return lines

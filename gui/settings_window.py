@@ -254,7 +254,28 @@ class SettingsWindow(tk.Toplevel):
         
         _label = ttk.Label(main_frame, text=self.st.lan().LOGIN_TO_REFRESH)
         _label.grid(row=cur_row, column=2, **args_entry)
-        
+
+        # MJAPI 试用码（官方公共端点用；本地自托管留空即可）
+        cur_row += 1
+        _label = ttk.Label(main_frame, text=self.st.lan().MJAPI_TRIAL_CODE)
+        _label.grid(row=cur_row, column=0, **args_label)
+        self.mjapi_trial_code_var = tk.StringVar(
+            value=getattr(self.st, 'mjapi_trial_code', ''))
+        ttk.Entry(main_frame, textvariable=self.mjapi_trial_code_var,
+                  width=std_wid*3).grid(row=cur_row, column=1, columnspan=3, **args_entry)
+
+        # 影子在线模型（仅提示不出牌）
+        cur_row += 1
+        self.shadow_mjapi_var = tk.BooleanVar(
+            value=getattr(self.st, 'shadow_mjapi_enabled', False))
+        ttk.Checkbutton(main_frame, variable=self.shadow_mjapi_var,
+                        text=self.st.lan().SHADOW_MJAPI,
+                        width=std_wid*2).grid(row=cur_row, column=0, columnspan=2, **args_entry)
+        self.shadow_mjapi_url_var = tk.StringVar(
+            value=getattr(self.st, 'shadow_mjapi_url', 'http://127.0.0.1:4001'))
+        ttk.Entry(main_frame, textvariable=self.shadow_mjapi_url_var,
+                  width=std_wid*2).grid(row=cur_row, column=2, columnspan=2, **args_entry)
+
         # sep
         cur_row += 1
         sep = ttk.Separator(main_frame, orient=tk.HORIZONTAL)
@@ -400,6 +421,13 @@ class SettingsWindow(tk.Toplevel):
         ttk.Checkbutton(main_frame, variable=self.hud_show_score_var,
                         text=self.st.lan().HUD_SHOW_SCORE,
                         width=std_wid*2).grid(row=cur_row, column=2, columnspan=2, **args_entry)
+
+        cur_row += 1
+        self.hud_show_winrate_var = tk.BooleanVar(
+            value=getattr(self.st, 'hud_show_winrate', True))
+        ttk.Checkbutton(main_frame, variable=self.hud_show_winrate_var,
+                        text=self.st.lan().HUD_SHOW_WINRATE,
+                        width=std_wid*2).grid(row=cur_row, column=0, columnspan=2, **args_entry)
 
         cur_row += 1
         _label = ttk.Label(main_frame, text=self.st.lan().HUD_DATA_MODE)
@@ -559,7 +587,12 @@ class SettingsWindow(tk.Toplevel):
         self.st.mjapi_user = mjapi_user_new
         self.st.mjapi_secret = mjapi_secret_new
         self.st.mjapi_model_select = mjapi_model_select_new
-        
+        self.st.mjapi_trial_code = self.mjapi_trial_code_var.get()
+        self.st.shadow_mjapi_enabled = self.shadow_mjapi_var.get()
+        shadow_url = self.shadow_mjapi_url_var.get().strip()
+        if shadow_url and self.st.valid_url(shadow_url):
+            self.st.shadow_mjapi_url = shadow_url
+
         self.st.auto_idle_move = self.auto_idle_move_var.get()
         self.st.auto_dahai_drag = self.auto_drag_dahai_var.get()
         self.st.auto_random_move = self.random_move_var.get()
@@ -584,6 +617,7 @@ class SettingsWindow(tk.Toplevel):
         self.st.hud_show_danger = self.hud_show_danger_var.get()
         self.st.hud_show_suit_warning = self.hud_show_suit_var.get()
         self.st.hud_show_score = self.hud_show_score_var.get()
+        self.st.hud_show_winrate = self.hud_show_winrate_var.get()
         data_modes = self.st.lan().HUD_DATA_MODES
         self.st.hud_data_mode = ('realtime','replay','off')[data_modes.index(self.hud_data_mode_var.get())] if self.hud_data_mode_var.get() in data_modes else 'realtime'
         self.st.enable_replay = self.enable_replay_var.get()
