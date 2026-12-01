@@ -292,7 +292,7 @@ def js_draw_botleft(canvas_id, w, h, text, theme='jade', opacity=0.28):
   if (!c || !c.getContext) return;
   const ctx = c.getContext('2d');
   const L = {box_left}, T = {box_top}, W = {box_w}, H = c.height - T;
-  const BG = {_js(p['bg'])}, ACCENT = {_js(p['accent'])};
+  const BG = {_js(p['bg'])}, GLOW = {_js(p['glow'])}, ACCENT = {_js(p['accent'])};
   {_JS_HELPERS}
   ctx.clearRect(L - 2, T - 2, W + 4, H + 4);
   glass(L, T, W, H, 10, {opacity});
