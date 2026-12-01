@@ -217,16 +217,19 @@ class BotManager:
                 LOGGER.debug('Warning evaluation failed: %s', e)
             # 顶部横幅：danger 预警优先，否则警戒模式
             self.browser.overlay_update_alert(self._warning_banner())
-            # 分析面板：预警概要 + 学习统计，统一一次绘制
-            if getattr(self.st, 'hud_data_mode', 'realtime') == 'realtime':
-                try:
-                    lines = WarningEngine.to_hud_lines(self.current_warnings, 4)
-                    lines += self._get_analysis_lines()
-                    self.browser.overlay_update_analysis(lines)
-                except Exception as e:
-                    LOGGER.debug('Update analysis overlay failed: %s', e)
-            else:
-                self.browser.overlay_update_analysis([])
+            # 预警呈现：四家雷达条 / 座位徽章 / 两者 / 关闭
+            try:
+                if getattr(self.st, 'enable_warning_engine', False):
+                    threats = WarningEngine.seat_threats(self._build_board_view(), self.current_warnings) \
+                        if getattr(self, 'game_state', None) else []
+                    self.browser.overlay_update_threats(
+                        threats, getattr(self.st, 'warning_display', 'radar'))
+                else:
+                    self.browser.overlay_update_threats([], 'off')
+            except Exception as e:
+                LOGGER.debug('threat overlay failed: %s', e)
+            # 学习统计已并入 AI 卡片底部，独立分析面板不再绘制
+            self.browser.overlay_update_analysis([])
 
     def _update_overlay_alert(self):
         """ Persistent top-center alert banner while in turn-based alert mode.
@@ -808,7 +811,9 @@ class BotManager:
             title = self.st.lan().OPTIONS_TITLE
             if gi and gi.in_alert:
                 title = f"⚠ T{gi.turn} " + title
-            self.browser.overlay_update_guidance(guide, title, options)
+            # 学习统计并入 AI 卡片底部（原独立分析面板取消）
+            footer = self._get_analysis_lines() if getattr(self.st, 'hud_data_mode', 'realtime') == 'realtime' else []
+            self.browser.overlay_update_guidance(guide, title, options, footer=footer)
         else:
             self.browser.overlay_clear_guidance()
             

@@ -419,6 +419,13 @@ class SettingsWindow(tk.Toplevel):
         ttk.Checkbutton(main_frame, variable=self.enable_warning_var,
                         text=self.st.lan().ENABLE_WARNING_ENGINE,
                         width=std_wid*2).grid(row=cur_row, column=0, columnspan=2, **args_entry)
+        _label = ttk.Label(main_frame, text=self.st.lan().WARNING_DISPLAY)
+        _label.grid(row=cur_row, column=2, **args_label)
+        wd_opts = self.st.lan().WARNING_DISPLAY_OPTIONS
+        wd_idx = ('radar','badges','both','off').index(self.st.warning_display) if self.st.warning_display in ('radar','badges','both','off') else 0
+        self.warning_display_var = tk.StringVar(value=wd_opts[wd_idx])
+        ttk.Combobox(main_frame, textvariable=self.warning_display_var, values=wd_opts,
+                     state="readonly", width=std_wid).grid(row=cur_row, column=3, **args_entry)
 
         # HUD restart tip
         cur_row += 1
@@ -581,6 +588,9 @@ class SettingsWindow(tk.Toplevel):
         self.st.hud_data_mode = ('realtime','replay','off')[data_modes.index(self.hud_data_mode_var.get())] if self.hud_data_mode_var.get() in data_modes else 'realtime'
         self.st.enable_replay = self.enable_replay_var.get()
         self.st.enable_warning_engine = self.enable_warning_var.get()
+        wd_opts = self.st.lan().WARNING_DISPLAY_OPTIONS
+        self.st.warning_display = (('radar','badges','both','off')[wd_opts.index(self.warning_display_var.get())]
+                                   if self.warning_display_var.get() in wd_opts else 'radar')
 
         # HUD style/theme/opacity apply live to the browser overlay (no restart needed)
         try:

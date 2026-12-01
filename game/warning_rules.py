@@ -337,6 +337,41 @@ class WarningEngine:
         return warnings
 
     @staticmethod
+    def seat_threats(board: BoardView, warnings: list[Warning] | None = None) -> list[dict]:
+        """为每家（除自己）生成威胁摘要，供 HUD 雷达条/座位徽章使用。
+
+        返回按座位顺序的 list，每项::
+            {'seat':int, 'name':str, 'level':str, 'yaku':str,
+             'confidence':float, 'tiles':list[str], 'reason':str}
+        level: danger/warn/safe；无预警的对手为 safe，yaku 为空。
+        """
+        warnings = warnings or []
+        out = []
+        for p in range(4):
+            if p == board.seat:
+                continue
+            pw = [w for w in warnings if w.seat == p]
+            level = 'danger' if any(w.level == 'danger' for w in pw) else (
+                    'warn' if pw else 'safe')
+            # 取置信度最高的候选役种作为主威胁
+            best = None
+            for w in pw:
+                for g in w.guesses:
+                    if best is None or g.get('confidence', 0) > best.get('confidence', 0):
+                        best = g
+            # 若预警规则没带 guesses（如晚立直），用规则标题当役种
+            yaku = best['yaku'] if best else (pw[0].title.split('疑似')[-1] if pw else '')
+            conf = best.get('confidence', 0) if best else (0.6 if pw else 0)
+            tiles = (best.get('tiles', []) if best else (pw[0].tiles if pw else []))[:6]
+            reason = pw[0].reason if pw else '无副露 · 未立直' if not board.reach[p] else '已立直'
+            out.append({
+                'seat': p, 'name': SEAT_NAMES[p], 'level': level,
+                'yaku': yaku, 'confidence': round(conf, 2),
+                'tiles': tiles, 'reason': reason,
+            })
+        return out
+
+    @staticmethod
     def to_hud_lines(warnings: list[Warning], max_lines: int = 4) -> list[str]:
         """HUD 概要：每条一句话。"""
         return [f"{LEVEL_ICON.get(w.level, '')} {w.title}" for w in warnings[:max_lines]]

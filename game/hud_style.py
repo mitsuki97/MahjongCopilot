@@ -102,18 +102,23 @@ const glass = (x, y, w, h, r, alpha) => {
 
 def js_draw_guide(canvas_id, w, h, line1, option_title, options,
                   style='card', theme='jade', opacity=0.62, scale=1.0,
-                  offset_x=0, offset_y=0):
+                  offset_x=0, offset_y=0, footer_lines=None):
     """Build JS that clears the guide region and draws styled AI guidance.
 
     options: list of (text, percentage_float) where percentage is 0..1
+    footer_lines: 可选，学习/危险度分析小字，合并进 AI 卡片底部
     """
     p = _theme(theme)
     x, y, bw, bh = guide_geometry(w, h, style, scale, len(options))
     x += offset_x
     y += offset_y
+    if footer_lines:
+        bh += max(11, int(h / 60 * scale)) * min(len(footer_lines), 3) + int(h / 90 * scale)
     fs = max(12, int(h / 45 * scale))
     ls = max(5, int(fs / 2))
     opts = [[str(t), f"{float(pct) * 100:.0f}%"] for t, pct in options]
+    footer_lines = [str(t) for t in (footer_lines or [])[:3]]
+    footer_js = ("const FOOTER = " + _js(footer_lines) + ";") if footer_lines else "const FOOTER = [];"
 
     # per-style drawing body
     if style == 'side':
@@ -217,9 +222,21 @@ def js_draw_guide(canvas_id, w, h, line1, option_title, options,
   const OPTIONS = {_js(opts)};
   const X = {x}, Y = {y}, BW = {bw}, BH = {bh};
   const FS = {fs}, LS = {ls}, ALPHA = {opacity};
+  {footer_js}
   {_JS_HELPERS}
   ctx.clearRect(X - 4, Y - 4, BW + 8, BH + 8);
   {body}
+  // 学习/危险度分析小字（合并进 AI 卡片底部）
+  if (FOOTER.length) {{
+    const fy = Y + BH - FS*0.4 - FOOTER.length * (FS*0.62);
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    ctx.fillRect(X + FS*0.5, fy - FS*0.2, BW - FS, 1);
+    ctx.font = `${{Math.round(FS*0.78)}}px "Microsoft YaHei", sans-serif`;
+    FOOTER.forEach((line, i) => {{
+      ctx.fillStyle = '#9FB2B8';
+      ctx.fillText(line, X + FS*0.75, fy + i * (FS*0.62));
+    }});
+  }}
 }})();"""
     return js
 
@@ -270,6 +287,143 @@ def js_draw_analysis(canvas_id, w, h, lines, style='card', theme='jade', opacity
     ctx.font = `${{FS}}px "Microsoft YaHei", "PingFang SC", sans-serif`;
     ctx.fillText(r[0], X + FS*0.75, yy);
     yy += FS + LS;
+  }});
+}})();"""
+
+
+
+def js_clear_threats(canvas_id, w, h):
+    """清空顶部雷达与座位徽章区域（用固定大区域，避免残影）。"""
+    return (f"(() => {{ const c = document.getElementById({_js(canvas_id)}); "
+            f"if (c && c.getContext) c.getContext('2d').clearRect(0, 0, {w}, {h}); }})();")
+
+
+def js_draw_threat_radar(canvas_id, w, h, threats, theme='jade', opacity=0.86, scale=1.0):
+    """方案A：顶部四家威胁雷达条。每项 {'name','level','yaku','confidence','tiles'}。"""
+    p = _theme(theme)
+    n = len(threats)
+    if n == 0:
+        return js_clear_threats(canvas_id, w, h)
+    fs = max(11, int(h / 55 * scale))
+    pad = int(w * 0.018)
+    gap = int(w * 0.012)
+    card_w = int((w - 2 * pad - (n - 1) * gap) / n)
+    card_h = int(fs * 5.4)
+    y = int(h * 0.018)
+    # level -> border/glow color
+    LV = {'danger': '#f07c7c', 'warn': '#f5d98a', 'safe': 'rgba(255,255,255,0.18)'}
+    rows = []
+    for t in threats:
+        rows.append({
+            'name': str(t.get('name', '')),
+            'level': t.get('level', 'safe'),
+            'yaku': str(t.get('yaku', '')),
+            'conf': float(t.get('confidence', 0)),
+            'tiles': ' '.join(str(x) for x in t.get('tiles', [])[:5]),
+        })
+    return f"""
+(() => {{
+  const c = document.getElementById({_js(canvas_id)});
+  if (!c || !c.getContext) return;
+  const ctx = c.getContext('2d');
+  const DATA = {_js(rows)};
+  const LV = {_js(LV)};
+  const BG = {_js(p['bg'])}, ACCENT = {_js(p['accent'])};
+  const X0 = {pad}, Y0 = {y}, CW = {card_w}, CH = {card_h}, GAP = {gap}, FS = {fs};
+  ctx.clearRect(0, 0, c.width, Y0 + CH + 6);
+  DATA.forEach((d, i) => {{
+    const x = X0 + i * (CW + GAP);
+    ctx.save();
+    ctx.fillStyle = `rgba(${{BG}}, {opacity})`;
+    ctx.strokeStyle = LV[d.level] || LV.safe;
+    ctx.lineWidth = d.level === 'safe' ? 1 : 2;
+    if (d.level === 'danger') {{ ctx.shadowColor = LV[d.level]; ctx.shadowBlur = 18; }}
+    const r = 12;
+    ctx.beginPath();
+    ctx.moveTo(x + r, Y0); ctx.arcTo(x + CW, Y0, x + CW, Y0 + CH, r);
+    ctx.arcTo(x + CW, Y0 + CH, x, Y0 + CH, r); ctx.arcTo(x, Y0 + CH, x, Y0, r);
+    ctx.arcTo(x, Y0, x + CW, Y0, r); ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.restore();
+    const isSafe = d.level === 'safe';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = isSafe ? '#93a6b0' : '#ffffff';
+    ctx.font = `700 ${{Math.round(FS*0.85)}}px "Microsoft YaHei", sans-serif`;
+    ctx.fillText(d.name + (isSafe ? '' : (d.level === 'danger' ? '  🚨' : '  ⚠')), x + FS*0.7, Y0 + FS*0.45);
+    ctx.font = `800 ${{Math.round(FS*1.5)}}px "Microsoft YaHei", sans-serif`;
+    ctx.fillStyle = d.level === 'danger' ? '#ffd9d9' : d.level === 'warn' ? '#ffedbd' : '#93a6b0';
+    ctx.fillText(d.yaku || '暂无异常', x + FS*0.7, Y0 + FS*1.5);
+    if (!isSafe) {{
+      const by = Y0 + FS*3.35, bw = CW - FS*1.4;
+      ctx.fillStyle = 'rgba(255,255,255,0.14)';
+      ctx.fillRect(x + FS*0.7, by, bw, FS*0.35);
+      ctx.fillStyle = LV[d.level];
+      ctx.fillRect(x + FS*0.7, by, bw * Math.max(0, Math.min(1, d.conf)), FS*0.35);
+      ctx.fillStyle = '#cfe0e4';
+      ctx.font = `${{Math.round(FS*0.8)}}px "Microsoft YaHei", sans-serif`;
+      ctx.fillText('高危 ' + (d.tiles || '—'), x + FS*0.7, Y0 + FS*4.0);
+      ctx.fillStyle = '#b9cdd2';
+      ctx.fillText(Math.round(d.conf*100) + '%', x + CW - FS*2.3, by - FS*0.9);
+    }}
+  }});
+}})();"""
+
+
+# 雀魂 16:9 牌桌上四家的近似位置（ normalized 0~1，可按需微调）
+SEAT_BADGE_POS = {
+    0: (0.50, 0.12),   # 对家（上）
+    1: (0.03, 0.42),   # 上家（左）
+    2: (0.97, 0.42),   # 下家（右）
+    3: (0.50, 0.80),   # 自己（下）—— 自己一般不画
+}
+
+
+def js_draw_seat_badges(canvas_id, w, h, threats, theme='jade', opacity=0.9, scale=1.0):
+    """方案C：在每个对手座位附近画小徽章。"""
+    p = _theme(theme)
+    fs = max(10, int(h / 62 * scale))
+    LV = {'danger': '#f07c7c', 'warn': '#f5d98a', 'safe': 'rgba(255,255,255,0.22)'}
+    badges = []
+    for t in threats:
+        if t.get('level') == 'safe':
+            continue   # 无异常不画徽章，保持画面干净
+        seat = t.get('seat')
+        if seat not in SEAT_BADGE_POS:
+            continue
+        nx, ny = SEAT_BADGE_POS[seat]
+        badges.append({
+            'x': int(w * nx), 'y': int(h * ny),
+            'text': f"{t.get('name','')}·{t.get('yaku','')}",
+            'pct': f"{int(float(t.get('confidence',0))*100)}%",
+            'tiles': ' '.join(str(x) for x in t.get('tiles', [])[:3]),
+            'level': t.get('level', 'warn'),
+        })
+    if not badges:
+        return ""
+    return f"""
+(() => {{
+  const c = document.getElementById({_js(canvas_id)});
+  if (!c || !c.getContext) return;
+  const ctx = c.getContext('2d');
+  const B = {_js(badges)}, LV = {_js(LV)}, FS = {fs};
+  ctx.textBaseline = 'top';
+  B.forEach(b => {{
+    ctx.font = `700 ${{FS}}px "Microsoft YaHei", sans-serif`;
+    const tw = ctx.measureText(b.text).width;
+    const bw = Math.max(tw, FS*4) + FS*1.2;
+    const bx = Math.min(c.width - bw - 4, Math.max(4, b.x - bw/2));
+    const by = b.y;
+    ctx.save();
+    ctx.fillStyle = 'rgba(12,18,22,0.88)';
+    ctx.strokeStyle = LV[b.level]; ctx.lineWidth = b.level === 'danger' ? 2 : 1;
+    if (b.level === 'danger') {{ ctx.shadowColor = LV[b.level]; ctx.shadowBlur = 14; }}
+    ctx.beginPath(); ctx.roundRect(bx, by, bw, FS*2.6, 8); ctx.fill(); ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = b.level === 'danger' ? '#ffd9d9' : '#ffedbd';
+    ctx.fillText(b.text, bx + FS*0.6, by + FS*0.25);
+    ctx.fillStyle = '#cfe0e4';
+    ctx.font = `${{Math.round(FS*0.85)}}px "Microsoft YaHei", sans-serif`;
+    ctx.fillText(b.pct + ' · ' + b.tiles, bx + FS*0.6, by + FS*1.4);
   }});
 }})();"""
 

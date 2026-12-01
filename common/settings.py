@@ -59,6 +59,8 @@ class Settings:
         self.hud_data_mode:str = self._get_value("hud_data_mode", "realtime", self.valid_hud_data_mode)
         self.enable_replay:bool = self._get_value("enable_replay", True, self.valid_bool)
         self.enable_warning_engine:bool = self._get_value("enable_warning_engine", True, self.valid_bool)
+        # 预警呈现方式: radar(顶部雷达条) / badges(座位徽章) / both / off
+        self.warning_display:str = self._get_value("warning_display", "radar", self.valid_warning_display)
         
         # AI Model settings
         self.model_type:str = self._get_value("model_type", "Local")
@@ -179,6 +181,9 @@ class Settings:
 
     def valid_hud_data_mode(self, value:str) -> bool:
         return value in ('realtime', 'replay', 'off')
+
+    def valid_warning_display(self, value:str) -> bool:
+        return value in ('radar', 'badges', 'both', 'off')
 
     def valid_model_device(self, value:str) -> bool:
         """ return True if value is a supported model device"""

@@ -90,6 +90,8 @@ class LanStr:
     HUD_DATA_MODES = ["Realtime", "Replay only", "Off"]
     ENABLE_REPLAY = "Save Game Logs for Replay"
     ENABLE_WARNING_ENGINE = "Rule-based Warning (Defense)"
+    WARNING_DISPLAY = "Warning Display"
+    WARNING_DISPLAY_OPTIONS = ["Top radar bar", "Seat badges", "Both", "Off"]
     
     # Status
     MAIN_THREAD  = "Main Thread"
@@ -248,6 +250,8 @@ class LanStrZHS(LanStr):
     HUD_DATA_MODES = ["实时", "仅复盘", "关闭"]
     ENABLE_REPLAY = "保存牌谱供复盘"
     ENABLE_WARNING_ENGINE = "规则预警(防御)"
+    WARNING_DISPLAY = "预警呈现"
+    WARNING_DISPLAY_OPTIONS = ["顶部四家雷达", "座位徽章", "两者都要", "关闭"]
     
     # Status
     MAIN_THREAD  = "主程序"

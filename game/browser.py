@@ -54,6 +54,7 @@ class GameBrowser:
         self._last_botleft_text = None
         self._last_guide = None
         self._last_analysis = None          # last analysis panel key (dedup)
+        self._last_threats = None           # last threat overlay key (dedup)
         self._last_option_count = 4         # guide option count, for exact clear region
         self._last_alert_text = None        # top-center alert banner
         # Lock guarding overlay dedup state shared between GUI thread and BrowserThread
@@ -359,18 +360,20 @@ class GameBrowser:
         """ Queue action: Stop showing the overlay"""
         self._action_queue.put(self._action_stop_overlay)
 
-    def overlay_update_guidance(self, guide_str:str, option_subtitle:str, options:list):
+    def overlay_update_guidance(self, guide_str:str, option_subtitle:str, options:list, footer=None):
         """ Queue action: update text area
         params:
             guide_str(str): AI guide str (recommendation action)
             option_subtitle(str): subtitle for options (display before option list)
-            options(list): list of (str, float), indicating action/tile with its probability """
-        key = (guide_str, option_subtitle, list(options))
+            options(list): list of (str, float), indicating action/tile with its probability
+            footer(list): 可选，分析小字合并进卡片底部 """
+        key = (guide_str, option_subtitle, list(options), tuple(footer or []))
         with self._overlay_lock:
             if self._last_guide == key:  # skip if same guide
                 return
             self._last_guide = key       # dedup in GUI thread; BrowserThread no longer writes
-        self._action_queue.put(lambda: self._action_overlay_update_guide(guide_str, option_subtitle, options))
+        self._action_queue.put(lambda: self._action_overlay_update_guide(
+            guide_str, option_subtitle, options, footer or []))
 
     def overlay_clear_guidance(self):
         """ Queue action: clear overlay text area"""
@@ -399,6 +402,32 @@ class GameBrowser:
             style=style, theme=theme, opacity=max(0.3, min(0.8, opacity)), scale=scale,
             offset_x=ox, offset_y=oy)
         self.page.evaluate(js)
+
+    def overlay_update_threats(self, threats:list, mode:str='radar'):
+        """Queue action: draw threat radar (A) / seat badges (C) / both / off."""
+        key = (mode, tuple((t.get('seat'), t.get('level'), t.get('yaku'), t.get('confidence'))
+                           for t in threats))
+        if key == getattr(self, '_last_threats', None):
+            return
+        self._last_threats = key
+        self._action_queue.put(lambda: self._action_update_threats(threats, mode))
+
+    def _action_update_threats(self, threats:list, mode:str):
+        if not self.is_overlay_working():
+            return
+        style, theme, opacity, scale = self._hud_conf()
+        # 先清空旧的雷达/徽章区域
+        self.page.evaluate(hud_style.js_clear_threats(self._canvas_id, self.width, self.height))
+        if mode in ('radar', 'both'):
+            self.page.evaluate(hud_style.js_draw_threat_radar(
+                self._canvas_id, self.width, self.height, threats,
+                theme=theme, opacity=max(0.6, min(0.92, opacity)), scale=scale))
+        if mode in ('badges', 'both'):
+            js = hud_style.js_draw_seat_badges(
+                self._canvas_id, self.width, self.height, threats,
+                theme=theme, opacity=opacity, scale=scale)
+            if js:
+                self.page.evaluate(js)
 
     def setup_detail_toggle(self):
         """Expose a JS->Python binding for the corner detail button.
@@ -597,7 +626,8 @@ class GameBrowser:
         box_left = int(self.width * 0.14)  # Distance from the left
         return (font_size, line_space, min_box_width, initial_box_height, box_top, box_left)
 
-    def _action_overlay_update_guide(self, line1: str, option_title: str, options: list[tuple[str, float]]):
+    def _action_overlay_update_guide(self, line1: str, option_title: str,
+                                     options: list[tuple[str, float]], footer=None):
         if not self.is_overlay_working():
             return
         style, theme, opacity, scale = self._hud_conf()
@@ -607,7 +637,7 @@ class GameBrowser:
         js_code = hud_style.js_draw_guide(
             self._canvas_id, self.width, self.height, line1, option_title, options,
             style=style, theme=theme, opacity=opacity, scale=scale,
-            offset_x=ox, offset_y=oy)
+            offset_x=ox, offset_y=oy, footer_lines=footer)
         self.page.evaluate(js_code)
         # _last_guide is updated in the GUI thread (overlay_update_guidance)
         # under _overlay_lock; do not write it here to avoid a data race.
