@@ -46,8 +46,9 @@ class BotMortalLocal(BotMjai):
         self.mjai_bot = None
         self.ignore_next_turn_self_reach:bool = False
         # thread lock for mjai.bot access
-        # "mutable borrow" issue when running multiple methods at the same time        
-        self.lock = threading.Lock()
+        # "mutable borrow" issue when running multiple methods at the same time
+        # RLock（可重入）：react_batch() 持锁后会调用 self.react()，普通 Lock 会自锁死锁。
+        self.lock = threading.RLock()
     
     @property 
     def supported_modes(self) -> list[GameMode]:

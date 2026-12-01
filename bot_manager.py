@@ -580,7 +580,7 @@ class BotManager:
                         if reaction and reaction.get('type') == MjaiType.DAHAI:
                             self._last_ai_recommend = reaction.get('pai')
                         # 自家实际打出牌时，与最近一次 AI 推荐对比，写一条采纳标记事件
-                        if (liqimsg.get('method') == liqi.LiqiMethod.ActionDiscardTile
+                        if (liqimsg.get('method') == liqi.LiqiAction.DiscardTile
                                 and liqimsg.get('data', {}).get('seat') == self.game_state.seat
                                 and self._last_ai_recommend):
                             actual = liqimsg['data'].get('tile', '')

@@ -1,0 +1,208 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+body{margin:0;background:#1a3a2a}
+canvas{position:fixed;left:0;top:0}
+</style></head><body><canvas id="cv" width="2560" height="1440"></canvas>
+<script>
+(() => {
+  const canvas = document.getElementById("cv");
+  if (!canvas || !canvas.getContext) return;
+  const ctx = canvas.getContext('2d');
+  const BG = "16, 24, 36", GLOW = "143, 184, 255";
+  const ACCENT = "#8FB8FF", ACCENT2 = "#5A8FE0";
+  const LINE1 = "切 5m", OPT_TITLE = "Options:";
+  const OPTIONS = [["切 7s", "31%"], ["切 6s", "22%"], ["立直", "16%"], ["切 2p", "11%"]];
+  const X = 1932, Y = 86, BW = 563, BH = 320;
+  const FS = 32, LS = 16, ALPHA = 0.62;
+  
+const roundRect = (x, y, w, h, r) => {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+};
+const glass = (x, y, w, h, r, alpha) => {
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.45)';
+  ctx.shadowBlur = 18;
+  ctx.shadowOffsetY = 6;
+  const grad = ctx.createLinearGradient(x, y, x, y + h);
+  grad.addColorStop(0, `rgba(${BG}, ${Math.min(0.92, alpha + 0.08)})`);
+  grad.addColorStop(1, `rgba(${BG}, ${Math.max(0.25, alpha - 0.10)})`);
+  roundRect(x, y, w, h, r);
+  ctx.fillStyle = grad;
+  ctx.fill();
+  ctx.restore();
+  // subtle top highlight (glass edge)
+  ctx.save();
+  roundRect(x + 0.5, y + 0.5, w - 1, h - 1, r);
+  ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(x + r, y + 1.5);
+  ctx.lineTo(x + w - r, y + 1.5);
+  ctx.strokeStyle = `rgba(${GLOW}, 0.35)`;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.restore();
+};
+
+  ctx.clearRect(X - 4, Y - 4, BW + 8, BH + 8);
+  
+        glass(X, Y, BW, BH, 16, ALPHA);
+        ctx.textBaseline = 'top';
+        ctx.font = `800 ${FS*1.5}px "Microsoft YaHei", "PingFang SC", sans-serif`;
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillText(LINE1, X + FS*0.75, Y + FS*0.8);
+        // recommend badge
+        const badgeW = ctx.measureText(LINE1).width;
+        ctx.font = `700 ${FS*0.62}px "Microsoft YaHei", "PingFang SC", sans-serif`;
+        const badge = '推荐';
+        const bw2 = ctx.measureText(badge).width + FS*0.9;
+        roundRect(X + FS*0.75 + badgeW + FS*0.5, Y + FS*0.9, bw2, FS*1.25, FS*0.62);
+        ctx.fillStyle = ACCENT; ctx.fill();
+        ctx.fillStyle = '#0B1A14';
+        ctx.fillText(badge, X + FS*0.75 + badgeW + FS*0.5 + FS*0.45, Y + FS*1.05);
+        let yy = Y + FS*2.9;
+        ctx.font = `${FS*0.85}px "Microsoft YaHei", "PingFang SC", sans-serif`;
+        ctx.fillStyle = '#9FB2B8';
+        ctx.fillText(OPT_TITLE, X + FS*0.9, yy);
+        yy += FS + LS*1.5;
+        ctx.font = `${FS}px "Microsoft YaHei", "PingFang SC", sans-serif`;
+        OPTIONS.forEach((o, i) => {
+          ctx.fillStyle = '#E6EDEF';
+          ctx.fillText(o[0], X + FS*0.9, yy);
+          const barX = X + FS*5.2;
+          const barW = BW - FS*9.5;
+          roundRect(barX, yy + FS*0.18, barW, FS*0.45, FS*0.22);
+          ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fill();
+          const val = parseFloat(o[1]);
+          if (val > 0) {
+            const g = ctx.createLinearGradient(barX, 0, barX + barW, 0);
+            g.addColorStop(0, ACCENT2); g.addColorStop(1, ACCENT);
+            roundRect(barX, yy + FS*0.18, Math.max(2, barW*val/100), FS*0.45, FS*0.22);
+            ctx.fillStyle = g; ctx.fill();
+          }
+          ctx.fillStyle = '#B9CDD2';
+          const pw = ctx.measureText(o[1]).width;
+          ctx.fillText(o[1], X + BW - pw - FS*0.7, yy);
+          yy += FS + LS;
+        });
+        
+})();
+
+(() => {
+  const c = document.getElementById("cv");
+  if (!c || !c.getContext) return;
+  const ctx = c.getContext('2d');
+  const BG = "16, 24, 36", GLOW = "143, 184, 255", ACCENT = "#8FB8FF";
+  const ROWS = [["📈 向听1 进张21 (3m×3 6m×4 2p×3)"], ["⚠ 下家 饼8/10 清一色倾向"], ["🛡 舍5m 放铳:注意 筋"]];
+  const X = 51, Y = 663, BW = 768, BH = 129, FS = 27, LS = 9, ALPHA = 0.55;
+  
+const roundRect = (x, y, w, h, r) => {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+};
+const glass = (x, y, w, h, r, alpha) => {
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.45)';
+  ctx.shadowBlur = 18;
+  ctx.shadowOffsetY = 6;
+  const grad = ctx.createLinearGradient(x, y, x, y + h);
+  grad.addColorStop(0, `rgba(${BG}, ${Math.min(0.92, alpha + 0.08)})`);
+  grad.addColorStop(1, `rgba(${BG}, ${Math.max(0.25, alpha - 0.10)})`);
+  roundRect(x, y, w, h, r);
+  ctx.fillStyle = grad;
+  ctx.fill();
+  ctx.restore();
+  // subtle top highlight (glass edge)
+  ctx.save();
+  roundRect(x + 0.5, y + 0.5, w - 1, h - 1, r);
+  ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(x + r, y + 1.5);
+  ctx.lineTo(x + w - r, y + 1.5);
+  ctx.strokeStyle = `rgba(${GLOW}, 0.35)`;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.restore();
+};
+
+  ctx.clearRect(X-4, Y-4, BW+8, BH+8);
+  if (!ROWS.length) return;
+  glass(X, Y, BW, BH, 10, ALPHA);
+  ctx.textBaseline = 'top';
+  let yy = Y + FS*0.4;
+  ROWS.forEach((r) => {
+    ctx.fillStyle = ACCENT;
+    ctx.fillRect(X + FS*0.35, yy + FS*0.15, 3, FS*0.7);
+    ctx.fillStyle = '#E6EDEF';
+    ctx.font = `${FS}px "Microsoft YaHei", "PingFang SC", sans-serif`;
+    ctx.fillText(r[0], X + FS*0.75, yy);
+    yy += FS + LS;
+  });
+})();
+
+(() => {
+  const c = document.getElementById("cv");
+  if (!c || !c.getContext) return;
+  const ctx = c.getContext('2d');
+  const L = 0, T = 1274, W = 294, H = c.height - T;
+  const BG = "16, 24, 36", GLOW = "143, 184, 255", ACCENT = "#8FB8FF";
+  
+const roundRect = (x, y, w, h, r) => {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+};
+const glass = (x, y, w, h, r, alpha) => {
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.45)';
+  ctx.shadowBlur = 18;
+  ctx.shadowOffsetY = 6;
+  const grad = ctx.createLinearGradient(x, y, x, y + h);
+  grad.addColorStop(0, `rgba(${BG}, ${Math.min(0.92, alpha + 0.08)})`);
+  grad.addColorStop(1, `rgba(${BG}, ${Math.max(0.25, alpha - 0.10)})`);
+  roundRect(x, y, w, h, r);
+  ctx.fillStyle = grad;
+  ctx.fill();
+  ctx.restore();
+  // subtle top highlight (glass edge)
+  ctx.save();
+  roundRect(x + 0.5, y + 0.5, w - 1, h - 1, r);
+  ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(x + r, y + 1.5);
+  ctx.lineTo(x + w - r, y + 1.5);
+  ctx.strokeStyle = `rgba(${GLOW}, 0.35)`;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.restore();
+};
+
+  ctx.clearRect(L - 2, T - 2, W + 4, H + 4);
+  glass(L, T, W, H, 10, 0.28);
+  const text = "😸麻将 Copilot\n🤖Local: MJ4P\n▶️对局中";
+  if (!text) return;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.textBaseline = 'top';
+  ctx.font = `30px "Microsoft YaHei", "PingFang SC", sans-serif`;
+  let yy = T + 10;
+  text.split('\n').forEach(line => { ctx.fillText(line, L + 10, yy); yy += 36; });
+})();</script></body></html>
