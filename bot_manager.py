@@ -91,6 +91,7 @@ class BotManager:
 
         # F7 复盘：最近一次 AI 推荐的打牌（用于统计建议采纳率）
         self._last_ai_recommend:str = None
+        self._last_skin_save:float = 0.0   # 皮肤配置上次落盘时间
         self.lobby_flow_id:str = None                   # websocket flow Id for lobby
         self.game_flow_id = None                        # websocket flow that corresponds to the game/match
         self.skipped_req_ids:set = set()                # (flow_id, msg_id) whose requests were skipped (e.g. .lq.Route.*)
@@ -447,6 +448,15 @@ class BotManager:
         # 运行时模式切换（GUI 请求）
         if self.pending_mode_switch is not None:
             self._apply_mode_switch()
+
+        # 皮肤/装扮选择每 10 分钟自动落盘一次（防止异常退出丢失）
+        try:
+            _su = getattr(self.mitm_server.ws_data_addon, 'skin_unlock', None)
+            if _su is not None and time.time() - getattr(self, '_last_skin_save', 0) >= 600:
+                _su.save_config()
+                self._last_skin_save = time.time()
+        except Exception:
+            pass
 
         #  update bot if needed
         if self.bot_need_update and self.is_in_game() is False:

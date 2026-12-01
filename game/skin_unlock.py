@@ -92,6 +92,8 @@ class SkinUnlock:
                 self.loading_image = list(cfg['loading_image'])
             if isinstance(cfg.get('views_index'), int):
                 self.views_index = cfg['views_index']
+            if isinstance(cfg.get('views'), list):
+                self.views = cfg['views']
             LOGGER.info('Skin unlock config loaded: character=%s, %d custom skins',
                         self.character, len(chars))
         except Exception as e:
@@ -107,6 +109,7 @@ class SkinUnlock:
                 'nickname': self.nickname,
                 'loading_image': self.loading_image,
                 'views_index': self.views_index,
+                'views': self.views,
             }
             with open(self.config_path, 'w', encoding='utf-8') as f:
                 json.dump(cfg, f, ensure_ascii=False)
@@ -207,6 +210,21 @@ class SkinUnlock:
             elif method == '.lq.Lobby.setLoadingImage':
                 d = pb.ReqSetLoadingImage.FromString(payload)
                 self.loading_image = list(d.images)
+            elif method == '.lq.Lobby.saveCommonViews':
+                # 装扮/手牌样式等槽位选择：记下每个 Views 里的 ViewSlot
+                d = pb.ReqSaveCommonViews.FromString(payload)
+                views = []
+                for v in d.views:
+                    slots = []
+                    for s in v.values:
+                        slots.append({'slot': s.slot, 'item_id': s.item_id,
+                                      'type': s.type, 'item_id_list': list(s.item_id_list)})
+                    views.append({'index': v.index, 'slots': slots})
+                self.views = views
+                self.views_index = getattr(d, 'save_index', self.views_index)
+            elif method == '.lq.Lobby.useCommonView':
+                d = pb.ReqUseCommonView.FromString(payload)
+                self.views_index = d.index
             elif method == '.lq.Lobby.loginBeat':
                 d = pb.ReqLoginBeat.FromString(payload)
                 self.contract = d.contract
@@ -381,17 +399,36 @@ class SkinUnlock:
         d.ClearField('title_list')
         d.title_list.extend([int(x) for x in self.max_data.get('title', [])])
 
+    def _fill_views_msg(self, d):
+        """把已保存的装扮（手的样式/立绘等槽位）填回协议消息。"""
+        if not hasattr(d, 'views'):
+            return
+        d.ClearField('views')
+        for v in self.views or []:
+            if not isinstance(v, dict):
+                continue
+            vv = d.views.add()
+            vv.index = int(v.get('index', 0))
+            for s in v.get('slots', []):
+                vs = vv.values.add()
+                vs.slot = int(s.get('slot', 0))
+                vs.item_id = int(s.get('item_id', 0))
+                vs.type = int(s.get('type', 0))
+                try:
+                    vs.item_id_list.extend([int(x) for x in s.get('item_id_list', [])])
+                except Exception:
+                    pass
+        if hasattr(d, 'use'):
+            d.use = self.views_index
+
     def _unlock_views(self, d):
         if not hasattr(d, 'all_common_views'):
             return
-        d.ClearField('all_common_views')
-        views = d.all_common_views
-        views.use = self.views_index
-        # 默认给一套空装扮页
+        self._fill_views_msg(d.all_common_views)
 
     def _unlock_views_msg(self, cls, blocks):
         d = cls()
-        d.use = self.views_index
+        self._fill_views_msg(d)
         blocks[1]['data'] = d.SerializeToString()
 
     def _unlock_players(self, method: str, payload: bytes, blocks) -> bool:
