@@ -144,3 +144,42 @@ def test_detail_lines_contain_reason():
 
 def test_seat_names():
     assert SEAT_NAMES == ['东', '南', '西', '北']
+
+
+# ---------- 回归：tiles 为 set 时不得崩溃 ----------
+def test_dora_guess_tiles_is_list_and_detail_safe():
+    """宝牌猜测的 tiles 必须是 list；R6 详情与威胁摘要都不能抛 TypeError。
+
+    历史 bug：_dora_next_tiles 返回 set，直接进 guess['tiles']，
+    detail_lines() 的 self.tiles[:12] 抛 'set' object is not subscriptable。
+    """
+    from game.warning_rules import Warning, WarningEngine
+    b = board(dora_indicators=['3m'], discards=[[], ['4m', '4m', '5p'], [], []])
+    guesses = infer_opponent(b, 1)
+    dora_guess = next((g for g in guesses if g['yaku'].startswith('宝牌')), None)
+    assert dora_guess is not None
+    assert isinstance(dora_guess['tiles'], list)
+    assert dora_guess['tiles'] == ['4m']
+
+    all_warnings = WarningEngine().evaluate(b)
+    r6 = next((w for w in all_warnings if w.rule_id == 'R6_dora_heavy'), None)
+    assert r6 is not None
+    assert isinstance(r6.tiles, list)
+    # 关键：不抛 TypeError（旧实现会在此崩溃）
+    text = '\n'.join(r6.detail_lines())
+    assert '高危牌' in text and '4m' in text
+    # seat_threats 同样不能崩，且 tiles 必须是 list
+    threats = WarningEngine.seat_threats(b, all_warnings)
+    assert all(isinstance(t['tiles'], list) for t in threats)
+
+
+def test_warning_coerces_set_tiles_in_post_init():
+    """即使生产者误传 set，Warning 也应在构造时归一为 list。"""
+    from game.warning_rules import Warning
+    w = Warning('X', 'warn', 1, 't', 'r',
+                tiles={'4m', '5m'},
+                guesses=[{'yaku': '宝牌', 'confidence': 0.3, 'tiles': {'4m'}}])
+    assert isinstance(w.tiles, list) and w.tiles == ['4m', '5m']
+    assert isinstance(w.guesses[0]['tiles'], list)
+    text = '\n'.join(w.detail_lines())
+    assert '4m' in text

@@ -1,4 +1,4 @@
-# 生成 B1 绿色便携包：源码 + .venv-test（模型外置，由用户单独发送）
+﻿# 生成 B1 绿色便携包：源码 + .venv-test（模型外置，由用户单独发送）
 # 用法: powershell -ExecutionPolicy Bypass -File make_portable.ps1
 $ErrorActionPreference = 'Stop'
 $Src = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -37,8 +37,16 @@ Copy-Item $venvSrc -Destination (Join-Path $Stage '.venv-test') -Recurse -Force
 OK "venv copied"
 
 # ---- 3. empty models dir + clean settings ----
-Info "Creating empty models/ and clean settings.json..."
-New-Item -ItemType Directory -Path (Join-Path $Stage 'models') -Force | Out-Null
+Info "Creating models/ with a placeholder and clean settings.json..."
+$modelsDir = Join-Path $Stage 'models'
+New-Item -ItemType Directory -Path $modelsDir -Force | Out-Null
+# 空目录不会被 zip 保留，放一个说明文件确保 models/ 出现在包里
+$placeholderText = @'
+把收到的 .pth 模型文件放进本文件夹。
+默认文件名: mortal_official.pth
+若文件名不同，请在程序设置里改"本地模型文件(四麻)"。
+'@
+Set-Content (Join-Path $modelsDir '把模型文件放这里.txt') -Value $placeholderText -Encoding UTF8
 # 用户把模型单发，放进 models/ 即可；默认名 mortal_official.pth
 $clean = @'
 {

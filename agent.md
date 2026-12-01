@@ -169,7 +169,28 @@ set PLAYWRIGHT_BROWSERS_PATH=0
 
 ---
 
-## 7. 参考链接
+## 7. 免费在线模型 / 胜率功能（2026-12-01 调研 + 落地）
+
+### 在线模型现状
+- MJAPI / MJAI Server（作者 9ns4esyx）本身是**免费**的：用户名/Secret 留空会自动注册；公共端点也支持试用码 `FREE_TRIAL_SPONSORED_BY_MJAPI_DiscordID_9ns4esyx`（`/user/trial`，每 24h 2000 次事件，仅 canary-v1/baseline）。
+- 但两个官方域名当前均不可用（实测 2026-12-01：稳定域名 Cloudflare 1033，临时域名连接失败）。官方 2025-07 公告称已迁到临时服务器、模型大幅减少，服务端**未开源**，无法自建原版。
+- 状态监控页：https://mjai-status.7xcnnw11phu.eu.org/
+
+### 本项目落地方案（完全免费、无需外网）
+1. **自托管 MJAPI 兼容端点**：`python mjapi_server.py --model models/mortal_official.pth --port 4001`
+   - 用本地 Mortal 模型包一层 HTTP 服务，实现 `/user/*`、`/mjai/list|start|act|batch|stop|usage`。
+   - 设置里把「MJAPI URL」填 `http://127.0.0.1:4001`、模型类型选 MJAPI 即可对接；也可给别的 MJAPI 客户端用。
+   - 只监听 127.0.0.1；`--host 0.0.0.0` 才对外（注意风险）。
+2. **影子在线模型**：设置中勾选「影子在线模型(仅提示不出牌)」并填端点 URL。主 bot 仍用本地模型出牌，影子端点异步对比推荐，分歧显示在 HUD（`🆚 在线推荐 X ≠ 本地 Y`）。超时/失败静默降级。
+3. **实时胜率/顺位概率**：`game/winrate.py`（本地启发式，基于向听/进张/点数的蒙特卡洛），HUD 显示 `🎯 和牌x% 放铳y% | 顺位 a/b/c/d%`，并附模型置信度。设置项「显示胜率/顺位概率(粗略)」可关。
+4. **MjapiClient 增强**：用 `requests.Session` 复用 TCP（官方指南要求）；支持试用码；`probe()` 探活。
+5. **免费开源权重备选**：`mortal-582500.pth` / `mortal_298k.pth` 放 `models/` 用 `eval_models.py` 评测后再换。
+
+> 提示：第三方端点会把牌谱发往对方服务器，有账号/隐私风险；自托管端点无此问题。
+
+---
+
+## 8. 参考链接
 
 - MahjongCopilot 帮助：https://mjcopilot.com/help
 - MahjongCopilot GitHub：https://github.com/latorc/MahjongCopilot

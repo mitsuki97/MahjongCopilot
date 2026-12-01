@@ -455,6 +455,18 @@ class SettingsWindow(tk.Toplevel):
         ttk.Combobox(main_frame, textvariable=self.warning_display_var, values=wd_opts,
                      state="readonly", width=std_wid).grid(row=cur_row, column=3, **args_entry)
 
+        # ⚠️ 全解锁警告区
+        cur_row += 1
+        from . import theme as THEME
+        self.enable_skin_unlock_var = tk.BooleanVar(value=self.st.enable_skin_unlock)
+        ttk.Checkbutton(main_frame, variable=self.enable_skin_unlock_var,
+                        text=self.st.lan().ENABLE_SKIN_UNLOCK,
+                        width=std_wid*4).grid(row=cur_row, column=0, columnspan=4, **args_entry)
+        cur_row += 1
+        ttk.Label(main_frame, text=self.st.lan().SKIN_UNLOCK_WARNING,
+                  foreground=THEME.DANGER, wraplength=560,
+                  justify=tk.LEFT).grid(row=cur_row, column=0, columnspan=4, **args_entry)
+
         # HUD restart tip
         cur_row += 1
         _label = ttk.Label(main_frame, text=self.st.lan().HUD_RESTART_TIP,
@@ -622,6 +634,7 @@ class SettingsWindow(tk.Toplevel):
         self.st.hud_data_mode = ('realtime','replay','off')[data_modes.index(self.hud_data_mode_var.get())] if self.hud_data_mode_var.get() in data_modes else 'realtime'
         self.st.enable_replay = self.enable_replay_var.get()
         self.st.enable_warning_engine = self.enable_warning_var.get()
+        self.st.enable_skin_unlock = self.enable_skin_unlock_var.get()
         wd_opts = self.st.lan().WARNING_DISPLAY_OPTIONS
         self.st.warning_display = (('radar','badges','both','off')[wd_opts.index(self.warning_display_var.get())]
                                    if self.warning_display_var.get() in wd_opts else 'radar')

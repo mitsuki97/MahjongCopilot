@@ -63,6 +63,25 @@ class BoardView:
         return [normalize_mjai_tile(t) for t in out if t and t != '?']
 
 
+def _as_tiles_list(value) -> list[str]:
+    """把任意 tiles 容器归一为 list[str]。
+
+    历史 bug：`infer_opponent` 曾把 set 直接塞进 guess 的 tiles，
+    下游 `[:12]` 切片抛 TypeError。这里统一兜底，保证所有消费方
+    （detail_lines / seat_threats / HUD）拿到的都是可切片的 list。
+    """
+    if value is None:
+        return []
+    if isinstance(value, list):
+        return value
+    if isinstance(value, (set, frozenset, tuple)):
+        return sorted(value)
+    try:
+        return list(value)
+    except TypeError:
+        return [str(value)]
+
+
 @dataclass
 class Warning:
     rule_id: str
@@ -73,15 +92,24 @@ class Warning:
     tiles: list[str] = field(default_factory=list)  # 相关高危牌
     guesses: list[dict] = field(default_factory=list)  # 候选役种 [{'yaku','confidence','tiles'}]
 
+    def __post_init__(self):
+        # 归一化：无论生产者传 list 还是 set，对外契约都是 list
+        self.tiles = _as_tiles_list(self.tiles)
+        if self.guesses:
+            for g in self.guesses:
+                if isinstance(g, dict) and 'tiles' in g:
+                    g['tiles'] = _as_tiles_list(g['tiles'])
+
     def detail_lines(self) -> list[str]:
         """桌面详情区用的多行文本。"""
         lines = [f"{LEVEL_ICON.get(self.level, '')} {self.title}", f"   原因: {self.reason}"]
         if self.tiles:
-            lines.append("   高危牌: " + ' '.join(self.tiles[:12]))
+            lines.append("   高危牌: " + ' '.join(_as_tiles_list(self.tiles)[:12]))
         if self.guesses:
             for g in self.guesses:
+                tiles = _as_tiles_list(g.get('tiles')) if isinstance(g, dict) else []
                 lines.append(f"   └ {g['yaku']} {g['confidence']:.0%}"
-                             + (f" ({','.join(g.get('tiles', [])[:6])})" if g.get('tiles') else ''))
+                             + (f" ({','.join(tiles[:6])})" if tiles else ''))
         return lines
 
 
@@ -162,7 +190,7 @@ def infer_opponent(board: BoardView, seat: int) -> list[dict]:
         guesses.append({
             'yaku': '宝牌路线（高打点）',
             'confidence': min(CONF_CAP['dora'], 0.25 + 0.10 * len(dora_seen)),
-            'tiles': dora_next,
+            'tiles': sorted(dora_next),
         })
 
     guesses.sort(key=lambda g: -g['confidence'])
@@ -223,7 +251,7 @@ def rule_suit_warning(board: BoardView) -> Warning | None:
                 return Warning(
                     'R2_chinitsu', 'warn', p,
                     f"{SEAT_NAMES[p]}家疑似{g['yaku']}（{g['confidence']:.0%}）",
-                    f"牌河+副露花色高度集中；高危牌: {' '.join(g.get('tiles', [])[:9])}",
+                    f"牌河+副露花色高度集中；高危牌: {' '.join(_as_tiles_list(g.get('tiles'))[:9])}",
                     tiles=g.get('tiles', []), guesses=[g],
                 )
     return None
@@ -362,7 +390,7 @@ class WarningEngine:
             # 若预警规则没带 guesses（如晚立直），用规则标题当役种
             yaku = best['yaku'] if best else (pw[0].title.split('疑似')[-1] if pw else '')
             conf = best.get('confidence', 0) if best else (0.6 if pw else 0)
-            tiles = (best.get('tiles', []) if best else (pw[0].tiles if pw else []))[:6]
+            tiles = _as_tiles_list(best.get('tiles') if best else (pw[0].tiles if pw else []))[:6]
             reason = pw[0].reason if pw else '无副露 · 未立直' if not board.reach[p] else '已立直'
             out.append({
                 'seat': p, 'name': SEAT_NAMES[p], 'level': level,

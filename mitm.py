@@ -3,6 +3,7 @@ import threading
 import asyncio
 import queue
 import json
+import struct
 from dataclasses import dataclass
 from urllib.parse import urlparse, parse_qs
 from mitmproxy.http import HTTPFlow
@@ -47,6 +48,51 @@ class WSDataInterceptor:
         # 调用 recorder.start_game / append / end_game，避免重复与误判。
         self.recorder = ReplayRecorder()
         self.auto_record:bool = False
+
+        # 全解锁改包（默认关闭，需显式开启；仅本地视觉、可能封号）
+        self.skin_unlock = None          # SkinUnlock 实例，由 bot_manager 按需注入
+        self.skin_unlock_enabled = False
+        # liqi 解析器：维护 msg_id -> (method, res_cls) 映射，改 RES 需要它
+        # 与 bot_manager 的解析器分开，避免共享状态被并发破坏。
+        try:
+            import liqi as _liqi
+            self._liqi_proto = _liqi.LiqiProto()
+        except Exception:
+            self._liqi_proto = None
+        self._skin_flow_ends = set()   # 已经因解锁重置过的 WS flow
+
+    def _apply_skin_unlock(self, flow, msg):
+        """全解锁改包：必须在转发前改 message.content。失败绝不影响正常转发。"""
+        if not self.skin_unlock_enabled or self.skin_unlock is None or self._liqi_proto is None:
+            return
+        content = msg.content
+        if not content:
+            return
+        try:
+            import liqi as _liqi
+            mtype = _liqi.MsgType(content[0])
+            # REQ：记录 msg_id -> (method, res_cls) 供后续 RES 使用；并交给解锁器改包
+            if mtype == _liqi.MsgType.REQ and msg.from_client:
+                blocks = _liqi.fromProtobuf(content[3:])
+                if len(blocks) >= 2:
+                    method = blocks[0]['data'].decode(errors='ignore')
+                    try:
+                        _, lq, service, rpc = method.split('.')
+                        domain = self._liqi_proto.jsonProto['nested'][lq]['nested'][service]['methods'][rpc]
+                        from liqi_proto import liqi_pb2 as _pb
+                        res_cls = getattr(_pb, domain['responseType'])
+                        msg_id = struct.unpack('<H', content[1:3])[0]
+                        self._liqi_proto.res_type[msg_id] = (method, res_cls)
+                    except Exception:
+                        pass
+            new_content, modified, drop = self.skin_unlock.modify(
+                content, msg.from_client, self._liqi_proto.res_type)
+            if drop:
+                msg.drop()
+            elif modified:
+                msg.content = new_content
+        except Exception as e:
+            LOGGER.debug('skin unlock apply failed: %s', e)
 
     @staticmethod
     def _is_game_msg(content:bytes) -> bool:
@@ -107,6 +153,8 @@ class WSDataInterceptor:
         """ ws message handler"""
         msg = flow.websocket.messages[-1]
         if self.allow_url(flow.request.pretty_url):
+            # 全解锁改包：转发前改（录制仍保留原始内容供牌局分析）
+            self._apply_skin_unlock(flow, msg)
             wsm = WSMessage(flow.id, msg.timestamp, msg.content)
             # 先转发（主逻辑），录制是旁路，绝不因录制失败影响转发
             self.message_queue.put(wsm)

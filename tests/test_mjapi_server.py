@@ -78,7 +78,7 @@ def test_full_protocol_flow(server_with_fake_bot):
     ])
     assert res['pai'] == '5m'
 
-    assert c.get_usage()['used'] >= 3
+    assert c.get_usage() >= 3
     c.stop_bot()
     c.logout()
     c.close()
@@ -105,10 +105,20 @@ def test_probe_failure_on_dead_endpoint():
     c.close()
 
 
-def test_settings_new_fields_default(settings_tmp):
-    s = settings_tmp
-    assert s.mjapi_url == 'http://127.0.0.1:4001'
-    assert s.mjapi_trial_code == ''
-    assert s.shadow_mjapi_enabled is False
-    assert s.shadow_mjapi_url == 'http://127.0.0.1:4001'
-    assert s.hud_show_winrate is True
+def test_settings_new_fields_default():
+    import tempfile
+    from common.settings import Settings
+    d = tempfile.mkdtemp(prefix='mjapi_settings_')
+    # Settings.__init__ 会把相对路径解析为 cwd 下的绝对路径；这里用不存在的
+    # 文件名触发默认值即可（save_json 写文件可能被沙箱拦，用 monkeypatch 绕过）。
+    original_save = Settings.save_json
+    Settings.save_json = lambda self: None
+    try:
+        s = Settings('__nonexistent_mjapi_settings__.json')
+        assert s.mjapi_url == 'http://127.0.0.1:4001'
+        assert s.mjapi_trial_code == ''
+        assert s.shadow_mjapi_enabled is False
+        assert s.shadow_mjapi_url == 'http://127.0.0.1:4001'
+        assert s.hud_show_winrate is True
+    finally:
+        Settings.save_json = original_save

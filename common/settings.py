@@ -63,6 +63,8 @@ class Settings:
         self.enable_warning_engine:bool = self._get_value("enable_warning_engine", True, self.valid_bool)
         # 预警呈现方式: radar(顶部雷达条) / badges(座位徽章) / both / off
         self.warning_display:str = self._get_value("warning_display", "radar", self.valid_warning_display)
+        # ⚠️ 全解锁改包：默认关闭；仅本地视觉、可能导致封号
+        self.enable_skin_unlock:bool = self._get_value("enable_skin_unlock", False, self.valid_bool)
         
         # AI Model settings
         self.model_type:str = self._get_value("model_type", "Local")

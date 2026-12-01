@@ -1,4 +1,4 @@
-# MahjongCopilot one-click launcher
+﻿# MahjongCopilot one-click launcher
 # Handles: leftover-process cleanup, playwright browser path, deps, admin elevation, detached start, verification.
 param([switch]$Elevated)
 

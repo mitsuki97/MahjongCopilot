@@ -96,6 +96,8 @@ class LanStr:
     ENABLE_WARNING_ENGINE = "Rule-based Warning (Defense)"
     WARNING_DISPLAY = "Warning Display"
     WARNING_DISPLAY_OPTIONS = ["Top radar bar", "Seat badges", "Both", "Off"]
+    ENABLE_SKIN_UNLOCK = "[!] Unlock all skins/characters (LOCAL visual only, BAN RISK)"
+    SKIN_UNLOCK_WARNING = "WARNING: modifying game network data. LOCAL VISUAL ONLY - others still see your original character. MAY CAUSE ACCOUNT BAN. Use at your own risk."
     
     # Status
     MAIN_THREAD  = "Main Thread"
@@ -260,6 +262,8 @@ class LanStrZHS(LanStr):
     ENABLE_WARNING_ENGINE = "规则预警(防御)"
     WARNING_DISPLAY = "预警呈现"
     WARNING_DISPLAY_OPTIONS = ["顶部四家雷达", "座位徽章", "两者都要", "关闭"]
+    ENABLE_SKIN_UNLOCK = "⚠️ 解锁全角色/皮肤/装扮/称号/好感度（仅本地显示，有封号风险）"
+    SKIN_UNLOCK_WARNING = "警告：此功能修改游戏网络数据，仅本地视觉生效，别人看到的仍是原角色；可能导致封号，风险自负。"
     
     # Status
     MAIN_THREAD  = "主程序"

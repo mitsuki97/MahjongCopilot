@@ -66,6 +66,16 @@ class BotManager:
         self._snapshot_lock = threading.Lock()
         # 运行时 MITM/Vision 模式切换请求（GUI 线程设置，bot 线程执行）
         self.pending_mode_switch:bool | None = None
+        # ⚠️ 全解锁改包（默认关闭）：注入到 MITM addon，由它转发前改包
+        if getattr(self.st, 'enable_skin_unlock', False):
+            try:
+                from game.skin_unlock import SkinUnlock
+                _su = SkinUnlock()
+                self.mitm_server.ws_data_addon.skin_unlock = _su
+                self.mitm_server.ws_data_addon.skin_unlock_enabled = True
+                LOGGER.warning('SKIN UNLOCK ENABLED: local visual only, ban risk!')
+            except Exception as e:
+                LOGGER.warning('Skin unlock init failed: %s', e)
 
         # 胜率估计缓存（按局面签名，避免每帧蒙特卡洛）
         self._winrate_cache_sig = None
