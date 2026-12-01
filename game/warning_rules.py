@@ -21,6 +21,21 @@ HONORS = ('E', 'S', 'W', 'N', 'P', 'F', 'C')
 LEVEL_ORDER = {'danger': 0, 'warn': 1, 'info': 2}
 LEVEL_ICON = {'danger': '🚨', 'warn': '⚠️', 'info': 'ℹ️'}
 
+# 国士无双所需的 13 种幺九牌（数牌幺九 + 7 种字牌）
+YAOCHU_TILES = ('1m', '9m', '1p', '9p', '1s', '9s') + HONORS
+
+# ---- 规则阈值（保守档，2026-12-01 调整）----
+TH_CHINITSU_RATIO = 0.70   # 清一色/混一色：单花色占比门槛（原 0.60）
+TH_CHINITSU_MIN = 6        # 清一色：最少样本张数（原 4）
+TH_MELDS_LOW = 3           # R1 副露听牌预警：副露次数门槛（原 2）
+TH_KOKUSHI_KINDS = 7       # 国士：幺九种类门槛（原字牌 6 种）
+TH_KOKUSHI_NAKA_RATIO = 0.5  # 国士：牌河中张占比（打中张留幺九的信号）
+TH_CHIITOI_PAIRS = 6       # 七对子：对子数门槛（原 5）
+TH_LATE_REACH_TURN = 12    # 晚立直：巡目门槛（原 10）
+# 置信度上限（整体调低，避免看起来过于确定）
+CONF_CAP = {'chinitsu': 0.75, 'yakuhai': 0.70, 'kokushi': 0.65,
+            'chiitoi': 0.65, 'dora': 0.60}
+
 
 # ---------------------------------------------------------------------------
 # 数据结构
@@ -86,18 +101,18 @@ def infer_opponent(board: BoardView, seat: int) -> list[dict]:
         return []
     guesses: list[dict] = []
 
-    # 1) 花色集中 -> 清一色 / 混一色
+    # 1) 花色集中 -> 清一色 / 混一色（保守：占比≥70% 且样本≥6张）
     suits = Counter(t[-1] for t in tiles if t[-1] in 'mps')
     honors = [t for t in tiles if t in HONORS]
-    if suits:
+    if suits and n >= TH_CHINITSU_MIN:
         suit, cnt = suits.most_common(1)[0]
         ratio = cnt / n
-        if ratio >= 0.60:
+        if ratio >= TH_CHINITSU_RATIO:
             is_mixed = bool(honors)
             guesses.append({
                 'yaku': '混一色' if is_mixed else '清一色',
-                'confidence': min(0.95, (ratio - 0.5) * 2 + 0.15
-                                  + 0.1 * len(melds)),
+                'confidence': min(CONF_CAP['chinitsu'],
+                                  (ratio - 0.5) * 1.6 + 0.10 + 0.05 * len(melds)),
                 'tiles': [f"{i}{suit}" for i in range(1, 10)],
             })
 
@@ -109,26 +124,34 @@ def infer_opponent(board: BoardView, seat: int) -> list[dict]:
     if pon_honors:
         guesses.append({
             'yaku': '役牌',
-            'confidence': min(0.85, 0.45 + 0.15 * len(pon_honors)),
+            'confidence': min(CONF_CAP['yakuhai'], 0.35 + 0.12 * len(pon_honors)),
             'tiles': pon_honors,
         })
 
-    # 3) 字牌种类多且无顺子副露 -> 国士
-    honor_kinds = set(honors)
-    has_run_meld = any(m.get('type') == 'chi' for m in melds)
-    if len(honor_kinds) >= 6 and not has_run_meld and len(melds) == 0:
+    # 3) 国士无双（保守判定，修误报）
+    #    真国士特征：①门清无副露（尤其不能有字牌碰——那是役牌/混一色的强信号，
+    #    旧规则只数≥6种字牌会把碰字牌的对手误判成国士）；②牌河幺九种类多；
+    #    ③大量打中张（留幺九）。三项都要满足才报。
+    yaochu_seen = sorted({t for t in tiles if t in YAOCHU_TILES})
+    # 打出的中张数（2-8 数牌）——真国士会大量打出中张
+    naka_discards = sum(1 for t in tiles
+                        if len(t) == 2 and t[0].isdigit() and t[1] in 'mps'
+                        and 2 <= int(t[0]) <= 8)
+    naka_ratio = naka_discards / n if n else 0
+    no_melds = len(melds) == 0
+    if no_melds and len(yaochu_seen) >= TH_KOKUSHI_KINDS and naka_ratio >= TH_KOKUSHI_NAKA_RATIO:
         guesses.append({
             'yaku': '国士无双',
-            'confidence': min(0.8, 0.2 + 0.1 * len(honor_kinds)),
-            'tiles': sorted(honor_kinds),
+            'confidence': min(CONF_CAP['kokushi'], 0.15 + 0.06 * len(yaochu_seen)),
+            'tiles': yaochu_seen,
         })
 
     # 4) 对子多且无副露 -> 七对子
     pairs = sum(1 for c in Counter(tiles).values() if c >= 2)
-    if pairs >= 5 and not melds:
+    if pairs >= TH_CHIITOI_PAIRS and not melds:
         guesses.append({
             'yaku': '七对子',
-            'confidence': min(0.75, 0.2 + 0.1 * pairs),
+            'confidence': min(CONF_CAP['chiitoi'], 0.15 + 0.07 * pairs),
             'tiles': [t for t, c in Counter(tiles).items() if c >= 2],
         })
 
@@ -138,7 +161,7 @@ def infer_opponent(board: BoardView, seat: int) -> list[dict]:
     if len(dora_seen) >= 2:
         guesses.append({
             'yaku': '宝牌路线（高打点）',
-            'confidence': min(0.7, 0.3 + 0.12 * len(dora_seen)),
+            'confidence': min(CONF_CAP['dora'], 0.25 + 0.10 * len(dora_seen)),
             'tiles': dora_next,
         })
 
@@ -175,7 +198,7 @@ def rule_melds_low_tiles(board: BoardView) -> Warning | None:
         if p == board.seat:
             continue
         melds = board.melds[p]
-        if len(melds) >= 2:
+        if len(melds) >= TH_MELDS_LOW:
             left = _melds_left(melds)
             guesses = infer_opponent(board, p)
             gtxt = guesses[0]['yaku'] if guesses else '不明役种'
@@ -232,7 +255,7 @@ def rule_kokushi(board: BoardView) -> Warning | None:
             if g['yaku'] == '国士无双':
                 return Warning('R4_kokushi', 'warn', p,
                                f"{SEAT_NAMES[p]}家疑似国士无双",
-                               "字牌种类多、无顺子副露", tiles=g.get('tiles', []), guesses=[g])
+                               "门清无副露、幺九种类多且大量打中张", tiles=g.get('tiles', []), guesses=[g])
     return None
 
 
@@ -279,7 +302,7 @@ def rule_late_reach(board: BoardView) -> Warning | None:
     for p in range(4):
         if p == board.seat or not board.reach[p]:
             continue
-        if board.turn >= 10:
+        if board.turn >= TH_LATE_REACH_TURN:
             return Warning('R8_late_reach', 'warn', p,
                            f"{SEAT_NAMES[p]}家晚立直，可能大牌，谨慎",
                            f"第{board.turn}巡才立直，多为准备大牌或愚形")
