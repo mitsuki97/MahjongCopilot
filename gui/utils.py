@@ -65,9 +65,11 @@ def _on_hover(wdg:tk.Widget, text:str):
     toplvl = wdg.winfo_toplevel()
     tooltip = getattr(wdg, 'hover_text', None)
     if tooltip is None or not tooltip.winfo_exists():
+        from . import theme as THEME
         tooltip = tk.Label(
-            toplvl, text=text, bg="lightyellow",
-            highlightbackground="black", highlightthickness=1)
+            toplvl, text=text, bg=THEME.BG_PANEL, fg=THEME.TEXT_PRIMARY,
+            highlightbackground=THEME.BORDER, highlightthickness=1,
+            font=(THEME.FONT_FAMILY, 9))
         wdg.hover_text = tooltip
     else:
         tooltip.configure(text=text)
@@ -76,7 +78,8 @@ def _on_hover(wdg:tk.Widget, text:str):
         try:
             if not hasattr(wdg, 'original_bg'):
                 wdg.original_bg = wdg.cget("background")
-            wdg.configure(background="light blue")
+            from . import theme as THEME
+            wdg.configure(background=THEME.ACCENT_LIGHT)
         except tk.TclError:
             pass
     x = wdg.winfo_rootx() - toplvl.winfo_rootx() + wdg.winfo_width()

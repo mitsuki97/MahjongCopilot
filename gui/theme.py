@@ -1,25 +1,26 @@
-"""桌面 GUI 深色现代主题（与 HUD 毛玻璃风格呼应）。
+"""桌面 GUI 浅色现代主题。
 
 集中定义色板/字体/间距，所有窗口共用，避免颜色字体散落各处。
-tkinter 原生控件不支持圆角，用浅色 1px 边框 + 内边距模拟卡片质感。
+tkinter 原生控件不支持圆角，用 1px 边框 + 内边距模拟卡片质感。
 """
 from __future__ import annotations
 
 import tkinter as tk
 from tkinter import ttk
 
-# ---- 色板（深色现代，jade 强调色，与 HUD 翡翠绿主题呼应）----
-BG_DEEP      = '#111820'   # 窗口最底层
-BG_PANEL     = '#18232c'   # 面板/卡片
-BG_ELEVATED  = '#1f2d38'   # 浮起控件（输入框/按钮）
-BORDER       = '#2c3e4a'   # 边框
-TEXT_PRIMARY = '#e6edef'   # 主文字
-TEXT_MUTED   = '#93a6b0'   # 次要文字
-ACCENT       = '#7fd9b0'   # 强调（翡翠绿，HUD jade）
-ACCENT_DARK  = '#3f9c7a'   # 强调按下
-DANGER       = '#f07c7c'   # 危险/错误
-WARN         = '#f5d98a'   # 警告
-OK           = '#7fd9b0'   # 正常
+# ---- 色板（浅色现代，翡翠绿强调色，与 HUD jade 呼应）----
+BG_DEEP      = '#f4f7f8'   # 窗口最底层
+BG_PANEL     = '#ffffff'   # 面板/卡片
+BG_ELEVATED  = '#eef2f4'   # 浮起控件（输入框/按钮）
+BORDER       = '#d5dee2'   # 边框
+TEXT_PRIMARY = '#1f2d33'   # 主文字
+TEXT_MUTED   = '#677880'   # 次要文字
+ACCENT       = '#3f9c7a'   # 强调（翡翠绿）
+ACCENT_DARK  = '#2f7d61'   # 强调按下
+ACCENT_LIGHT = '#d9f0e6'   # 强调浅底
+DANGER       = '#d9534f'   # 危险/错误
+WARN         = '#c9971b'   # 警告
+OK           = '#3f9c7a'   # 正常
 
 FONT_FAMILY  = 'Microsoft YaHei'
 FONT_MONO    = 'Consolas'
@@ -52,7 +53,7 @@ def apply_theme(style: ttk.Style, font_size: int = 10):
               background=[('active', BORDER), ('pressed', ACCENT_DARK)],
               foreground=[('active', ACCENT)])
 
-    style.configure('Accent.TButton', background=ACCENT_DARK, foreground='#0d1a16',
+    style.configure('Accent.TButton', background=ACCENT_DARK, foreground='#ffffff',
                     bordercolor=ACCENT, padding=(10, 5),
                     font=(FONT_FAMILY, font_size, 'bold'))
     style.map('Accent.TButton', background=[('active', ACCENT)])

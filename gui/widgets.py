@@ -225,7 +225,8 @@ class Timer(tk.Frame):
 class ToolBar(tk.Frame):
     """ Tool bar for buttons"""
     def __init__(self, master, height:int=60):
-        super().__init__(master)
+        from . import theme as THEME
+        super().__init__(master, bg=THEME.BG_DEEP)
         self.height = height
         self._hover_text:tk.Label = None
     

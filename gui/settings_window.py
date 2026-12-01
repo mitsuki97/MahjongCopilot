@@ -133,7 +133,8 @@ class SettingsWindow(tk.Toplevel):
         number_entry = ttk.Entry(main_frame, textvariable=self.mitm_port_var, width=std_wid)
         number_entry.grid(row=cur_row, column=1, **args_entry)
         # upstream proxy
-        _frame = tk.Frame(main_frame)
+        from . import theme as THEME
+        _frame = tk.Frame(main_frame, bg=THEME.BG_DEEP)
         _frame.grid(row=cur_row, column=2, columnspan=2)
         _label = ttk.Label(_frame, text=self.st.lan().UPSTREAM_PROXY)
         _label.pack(side=tk.LEFT, **pad_args)
@@ -300,10 +301,17 @@ class SettingsWindow(tk.Toplevel):
         _label = ttk.Label(main_frame, text=self.st.lan().RANDOM_DELAY_RANGE)
         _label.grid(row=cur_row, column=0, **args_label)
         self.delay_random_lower_var = tk.DoubleVar(value=self.st.delay_random_lower)
-        delay_lower_entry = tk.Entry(main_frame, textvariable= self.delay_random_lower_var,width=std_wid)
+        from . import theme as THEME
+        delay_lower_entry = tk.Entry(main_frame, textvariable= self.delay_random_lower_var,width=std_wid,
+                                     bg=THEME.BG_ELEVATED, fg=THEME.TEXT_PRIMARY,
+                                     insertbackground=THEME.TEXT_PRIMARY,
+                                     highlightbackground=THEME.BORDER, relief='flat')
         delay_lower_entry.grid(row=cur_row, column=1, **args_entry)
         self.delay_random_upper_var = tk.DoubleVar(value=self.st.delay_random_upper)
-        delay_upper_entry = tk.Entry(main_frame, textvariable= self.delay_random_upper_var,width=std_wid)
+        delay_upper_entry = tk.Entry(main_frame, textvariable= self.delay_random_upper_var,width=std_wid,
+                                     bg=THEME.BG_ELEVATED, fg=THEME.TEXT_PRIMARY,
+                                     insertbackground=THEME.TEXT_PRIMARY,
+                                     highlightbackground=THEME.BORDER, relief='flat')
         delay_upper_entry.grid(row=cur_row, column=2, **args_entry)
         
         # tips :Settings
