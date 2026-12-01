@@ -466,6 +466,27 @@ class SettingsWindow(tk.Toplevel):
         ttk.Label(main_frame, text=self.st.lan().SKIN_UNLOCK_WARNING,
                   foreground=THEME.DANGER, wraplength=560,
                   justify=tk.LEFT).grid(row=cur_row, column=0, columnspan=4, **args_entry)
+        cur_row += 1
+        self.skin_unlock_fast_var = tk.BooleanVar(value=self.st.skin_unlock_fast)
+        ttk.Checkbutton(main_frame, variable=self.skin_unlock_fast_var,
+                        text=self.st.lan().SKIN_UNLOCK_FAST,
+                        width=std_wid*4).grid(row=cur_row, column=0, columnspan=2, **args_entry)
+        self.skin_unlock_prewarm_var = tk.BooleanVar(value=self.st.skin_unlock_prewarm)
+        ttk.Checkbutton(main_frame, variable=self.skin_unlock_prewarm_var,
+                        text=self.st.lan().SKIN_UNLOCK_PREWARM,
+                        width=std_wid*2).grid(row=cur_row, column=2, columnspan=2, **args_entry)
+        cur_row += 1
+        self.enable_emoji_unlock_var = tk.BooleanVar(value=self.st.enable_emoji_unlock)
+        ttk.Checkbutton(main_frame, variable=self.enable_emoji_unlock_var,
+                        text=self.st.lan().ENABLE_EMOJI_UNLOCK,
+                        width=std_wid*4).grid(row=cur_row, column=0, columnspan=4, **args_entry)
+        cur_row += 1
+        ttk.Label(main_frame, text=self.st.lan().EMOJI_UNLOCK_WARNING,
+                  foreground=THEME.DANGER, wraplength=560,
+                  justify=tk.LEFT).grid(row=cur_row, column=0, columnspan=4, **args_entry)
+        cur_row += 1
+        ttk.Button(main_frame, text=self.st.lan().RESET_HUD_POS,
+                   command=self._on_reset_hud_pos).grid(row=cur_row, column=0, columnspan=4, **args_entry)
 
         # HUD restart tip
         cur_row += 1
@@ -635,6 +656,9 @@ class SettingsWindow(tk.Toplevel):
         self.st.enable_replay = self.enable_replay_var.get()
         self.st.enable_warning_engine = self.enable_warning_var.get()
         self.st.enable_skin_unlock = self.enable_skin_unlock_var.get()
+        self.st.skin_unlock_fast = self.skin_unlock_fast_var.get()
+        self.st.skin_unlock_prewarm = self.skin_unlock_prewarm_var.get()
+        self.st.enable_emoji_unlock = self.enable_emoji_unlock_var.get()
         wd_opts = self.st.lan().WARNING_DISPLAY_OPTIONS
         self.st.warning_display = (('radar','badges','both','off')[wd_opts.index(self.warning_display_var.get())]
                                    if self.warning_display_var.get() in wd_opts else 'radar')
@@ -654,6 +678,13 @@ class SettingsWindow(tk.Toplevel):
         # modal dialog closes, so the user sees exactly one prompt.
         self.destroy()
         
+
+    def _on_reset_hud_pos(self):
+        """清空所有 HUD 面板拖动偏移，恢复默认位置。"""
+        self.st.hud_panel_positions = {}
+        self.st.save_json()
+        messagebox.showinfo(self.st.lan().SETTINGS,
+                            self.st.lan().RESET_HUD_POS + " OK", parent=self)
 
     def _on_cancel(self):
         LOGGER.info("Closing settings window without saving")

@@ -35,6 +35,7 @@ class KyokuState:
     def __init__(self) -> None:
         self.bakaze:str = None              # Bakaze (場風)
         self.jikaze :str = None             # jikaze jifu (自风)
+        self.oya:int = None                 # 庄家座位号（0..3）
         self.kyoku:int = None               # Kyoku (局)
         self.honba:int = None               # Honba (本場)
         self.my_tehai:list = None           # list of tehai in mjai format
@@ -122,6 +123,7 @@ class GameState:
                 my_tsumohai = self.kyoku_state.my_tsumohai,
                 self_reached = self.kyoku_state.self_in_reach,
                 self_seat = self.seat,
+                oya = self.kyoku_state.oya,
                 player_reached = self.kyoku_state.player_reach.copy(),
                 is_first_round = self.kyoku_state.first_round,
                 safe_tiles = safe_tiles,
@@ -319,6 +321,7 @@ class GameState:
         self.kyoku_state.doras_ms = [dora_marker]
         self.kyoku_state.honba = liqi_data_data['ben']
         oya = liqi_data_data['ju']           # oya is also the seat id of East
+        self.kyoku_state.oya = oya
         self.kyoku_state.kyoku = oya + 1
         self.kyoku_state.jikaze  = MJAI_WINDS[(self.seat - oya)]
         kyotaku = liqi_data_data['liqibang']

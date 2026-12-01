@@ -254,6 +254,32 @@ class GameBrowser:
         else:
             return False
 
+    def prewarm_resources(self, urls: list):
+        """Queue action: 用隐藏 iframe 预取上次记录的雀魂静态资源，焐热浏览器缓存。
+        失败静默，不影响主页面。"""
+        if not urls:
+            return
+        urls = list(urls)[:80]   # 限量，避免启动拖慢
+        self._action_queue.put(lambda: self._action_prewarm_resources(urls))
+
+    def _action_prewarm_resources(self, urls: list):
+        if not self.is_overlay_working() or not self.page:
+            return
+        try:
+            js = """
+            (() => {
+              try {
+                const urls = %s;
+                urls.forEach(u => {
+                  try { const i = new Image(); i.src = u; } catch (e) {}
+                });
+              } catch (e) {}
+            })()""" % __import__('json').dumps(urls, ensure_ascii=False)
+            self.page.evaluate(js)
+            LOGGER.info('Prewarmed %d static resources', len(urls))
+        except Exception as e:
+            LOGGER.debug('prewarm failed: %s', e)
+
     def refresh_hud_style(self):
         """Queue a HUD style refresh. Thread-safe: called from the GUI thread on
         settings save, while all Playwright calls must stay on BrowserThread."""
@@ -288,6 +314,16 @@ class GameBrowser:
         if self.st is None:
             return (0, 0)
         return (getattr(self.st, 'hud_offset_x', 0), getattr(self.st, 'hud_offset_y', 0))
+
+    def _panel_offset(self, name: str):
+        """Return (dx, dy) saved drag offset for a HUD panel."""
+        if getattr(self.st, 'hud_panel_mode', 'drag') == 'static' or self.st is None:
+            return (0, 0)
+        pos = getattr(self.st, 'hud_panel_positions', None) or {}
+        val = pos.get(name)
+        if isinstance(val, (list, tuple)) and len(val) == 2:
+            return (int(val[0]), int(val[1]))
+        return (0, 0)
 
     def is_overlay_working(self):
         """ return True if overlay is on and working"""
@@ -419,13 +455,17 @@ class GameBrowser:
         # 先清空旧的雷达/徽章区域
         self.page.evaluate(hud_style.js_clear_threats(self._canvas_id, self.width, self.height))
         if mode in ('radar', 'both'):
+            rx, ry = self._panel_offset('radar')
             self.page.evaluate(hud_style.js_draw_threat_radar(
                 self._canvas_id, self.width, self.height, threats,
-                theme=theme, opacity=max(0.6, min(0.92, opacity)), scale=scale))
+                theme=theme, opacity=max(0.6, min(0.92, opacity)), scale=scale,
+                offset_x=rx, offset_y=ry))
         if mode in ('badges', 'both'):
+            bx, by = self._panel_offset('badges')
             js = hud_style.js_draw_seat_badges(
                 self._canvas_id, self.width, self.height, threats,
-                theme=theme, opacity=opacity, scale=scale)
+                theme=theme, opacity=opacity, scale=scale,
+                offset_x=bx, offset_y=by)
             if js:
                 self.page.evaluate(js)
 
@@ -436,6 +476,29 @@ class GameBrowser:
             self.page.expose_binding("__mj_detail_toggle", lambda source: self._on_detail_toggle())
         except Exception as e:
             LOGGER.debug('detail toggle binding setup failed: %s', e)
+        try:
+            self.page.expose_binding("__mj_save_hud_pos", lambda source, name, x, y: self._on_save_hud_pos(name, x, y))
+        except Exception as e:
+            LOGGER.debug('hud pos binding setup failed: %s', e)
+
+    def _on_save_hud_pos(self, name: str, x: int, y: int):
+        """JS 拖动把手回报新位置：换算成相对默认位置的偏移，写入设置。"""
+        try:
+            if getattr(self.st, 'hud_panel_mode', 'drag') == 'static':
+                return
+            defaults = {'guide': (self.width * 0.755, self.height * 0.06),
+                        'radar': (self.width * 0.02, self.height * 0.02),
+                        'badges': (self.width * 0.97, self.height * 0.35)}
+            if name not in defaults:
+                return
+            dx = int(x - defaults[name][0]); dy = int(y - defaults[name][1])
+            if not hasattr(self.st, 'hud_panel_positions') or self.st.hud_panel_positions is None:
+                self.st.hud_panel_positions = {}
+            self.st.hud_panel_positions[name] = [dx, dy]
+            self.st.save_json()
+            LOGGER.info('HUD panel %s moved to offset (%d,%d)', name, dx, dy)
+        except Exception as e:
+            LOGGER.debug('save hud pos failed: %s', e)
 
     def _on_detail_toggle(self):
         """Called from JS click on browser thread; toggles detail panel visibility."""
@@ -590,6 +653,38 @@ class GameBrowser:
               + 'border-radius:10px;font:12px/1.5 "Microsoft YaHei",sans-serif;'
               + 'white-space:pre-wrap;display:none;pointer-events:auto;';
             document.body.appendChild(panel);
+
+            // 拖动把手（小圆点）：拖各面板时回报偏移。canvas 本体仍穿透，不影响打牌。
+            const savedPos = {__import__('json').dumps(getattr(self.st, 'hud_panel_positions', {}) or {}, ensure_ascii=False)};
+            const panels = [['guide', 0.755, 0.06], ['radar', 0.02, 0.02], ['badges', 0.97, 0.35]];
+            panels.forEach((p) => {{
+              const g = document.createElement('div');
+              g.id = '__hud_grip_' + p[0];
+              g.textContent = '⠿';
+              g.title = '拖动 ' + p[0] + ' 面板';
+              const sv = savedPos[p[0]];
+              const leftCss = sv ? Math.round({self.width}*p[1] + sv[0]) + 'px' : (p[1]*100) + '%';
+              const topCss = sv ? Math.round({self.height}*p[2] + sv[1]) + 'px' : (p[2]*100) + '%';
+              g.style.cssText = 'position:fixed;left:' + leftCss + ';top:' + topCss + ';'
+                + 'z-index:10000001;width:16px;height:16px;line-height:16px;text-align:center;'
+                + 'font-size:12px;color:rgba(200,220,230,.45);background:rgba(12,18,22,.45);'
+                + 'border-radius:4px;cursor:grab;pointer-events:auto;';
+              let sx=0, sy=0, ox=0, oy=0, dragging=false;
+              g.onmousedown = (e) => {{ dragging=true; sx=e.clientX; sy=e.clientY;
+                const r=g.getBoundingClientRect(); ox=r.left; oy=r.top;
+                g.style.cursor='grabbing'; e.preventDefault(); e.stopPropagation(); }};
+              window.addEventListener('mousemove', (e) => {{
+                if(!dragging) return;
+                const nx = ox + (e.clientX - sx), ny = oy + (e.clientY - sy);
+                g.style.left = nx + 'px'; g.style.top = ny + 'px';
+              }});
+              window.addEventListener('mouseup', (e) => {{
+                if(!dragging) return; dragging=false; g.style.cursor='grab';
+                const r=g.getBoundingClientRect();
+                window.__mj_save_hud_pos && window.__mj_save_hud_pos(p[0], Math.round(r.left), Math.round(r.top));
+              }});
+              document.body.appendChild(g);
+            }});
             }})()"""
         self.page.evaluate(js_code)
 
@@ -632,6 +727,8 @@ class GameBrowser:
             return
         style, theme, opacity, scale = self._hud_conf()
         ox, oy = self._hud_offset()
+        px, py = self._panel_offset('guide')
+        ox += px; oy += py
         # remember last options count so clear() erases the exact region
         self._last_option_count = len(options)
         js_code = hud_style.js_draw_guide(

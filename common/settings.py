@@ -49,6 +49,9 @@ class Settings:
         # HUD 位置像素偏移（在默认布局基础上平移，正负均可）
         self.hud_offset_x:int = self._get_value("hud_offset_x", 0, lambda x: isinstance(x,int) and -400 <= x <= 400)
         self.hud_offset_y:int = self._get_value("hud_offset_y", 0, lambda x: isinstance(x,int) and -300 <= x <= 300)
+        # 各 HUD 面板的可拖动偏移（相对默认位置），键: guide/radar/badges/alert
+        self.hud_panel_positions:dict = self._get_value("hud_panel_positions", {}, lambda x: isinstance(x, dict))
+        self.hud_panel_mode:str = self._get_value("hud_panel_mode", "drag", self.valid_hud_panel_mode)
         self.fullscreen_browser:bool = self._get_value("fullscreen_browser", False, self.valid_bool)
 
         # 辅助学习/防御分析 HUD 数据项开关
@@ -65,6 +68,9 @@ class Settings:
         self.warning_display:str = self._get_value("warning_display", "radar", self.valid_warning_display)
         # ⚠️ 全解锁改包：默认关闭；仅本地视觉、可能导致封号
         self.enable_skin_unlock:bool = self._get_value("enable_skin_unlock", False, self.valid_bool)
+        self.skin_unlock_fast:bool = self._get_value("skin_unlock_fast", False, self.valid_bool)
+        self.skin_unlock_prewarm:bool = self._get_value("skin_unlock_prewarm", True, self.valid_bool)
+        self.enable_emoji_unlock:bool = self._get_value("enable_emoji_unlock", False, self.valid_bool)
         
         # AI Model settings
         self.model_type:str = self._get_value("model_type", "Local")
@@ -193,6 +199,9 @@ class Settings:
 
     def valid_warning_display(self, value:str) -> bool:
         return value in ('radar', 'badges', 'both', 'off')
+
+    def valid_hud_panel_mode(self, value:str) -> bool:
+        return value in ('drag', 'static')
 
     def valid_model_device(self, value:str) -> bool:
         """ return True if value is a supported model device"""

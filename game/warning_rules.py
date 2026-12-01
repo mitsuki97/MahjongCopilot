@@ -17,7 +17,30 @@ from collections import Counter
 from common.mj_helper import normalize_mjai_tile
 
 SEAT_NAMES = ['东', '南', '西', '北']
+# 相对位置（从"我"的视角，麻将按逆时针：我→下家→对家→上家）
+RELATIVE_NAMES = {0: '我', 1: '下家', 2: '对家', 3: '上家'}
 HONORS = ('E', 'S', 'W', 'N', 'P', 'F', 'C')
+
+
+def relative_seat(abs_seat: int, my_seat: int) -> int:
+    """把绝对座位号转成相对我的位置：0=我 1=下家 2=对家 3=上家。"""
+    if abs_seat is None or my_seat is None:
+        return 0
+    return (int(abs_seat) - int(my_seat)) % 4
+
+
+def wind_of(abs_seat: int, oya: int) -> str:
+    """按庄家计算某座位的风位：庄家=东，逆时针南西北。"""
+    if abs_seat is None or oya is None:
+        return ''
+    return SEAT_NAMES[(int(abs_seat) - int(oya)) % 4]
+
+
+def seat_label(board: 'BoardView', p: int) -> str:
+    """预警文案里的席位标签：相对位置 + 风位，如『下家(南)』。"""
+    rel = RELATIVE_NAMES.get(relative_seat(p, board.seat), '')
+    wind = wind_of(p, board.oya) if board.oya is not None else SEAT_NAMES[p]
+    return f"{rel}({wind})" if rel and wind else (rel or wind or SEAT_NAMES[p])
 LEVEL_ORDER = {'danger': 0, 'warn': 1, 'info': 2}
 LEVEL_ICON = {'danger': '🚨', 'warn': '⚠️', 'info': 'ℹ️'}
 
@@ -50,6 +73,7 @@ class BoardView:
     reach: list[bool]                           # 立直旗标
     dora_indicators: list[str]                  # 宝牌指示牌
     scores: list[int]                           # 点数
+    oya: int | None = None                      # 庄家座位 0-3
     my_hand34: list[int] = field(default_factory=list)
     my_shanten: int = 8
     my_ukeire: int = 0
@@ -232,7 +256,7 @@ def rule_melds_low_tiles(board: BoardView) -> Warning | None:
             gtxt = guesses[0]['yaku'] if guesses else '不明役种'
             return Warning(
                 'R1_melds_low_tiles', 'danger', p,
-                f"{SEAT_NAMES[p]}家副露{len(melds)}次仅余{left}张，疑似已听牌（{gtxt}）",
+                f"{seat_label(board, p)}副露{len(melds)}次仅余{left}张，疑似已听牌（{gtxt}）",
                 f"副露{len(melds)}次 → 暗手约{left}张；推断役种: {gtxt}",
                 tiles=(guesses[0].get('tiles', []) if guesses else []),
                 guesses=guesses,
@@ -250,7 +274,7 @@ def rule_suit_warning(board: BoardView) -> Warning | None:
             if g['yaku'] in ('清一色', '混一色'):
                 return Warning(
                     'R2_chinitsu', 'warn', p,
-                    f"{SEAT_NAMES[p]}家疑似{g['yaku']}（{g['confidence']:.0%}）",
+                    f"{seat_label(board, p)}疑似{g['yaku']}（{g['confidence']:.0%}）",
                     f"牌河+副露花色高度集中；高危牌: {' '.join(_as_tiles_list(g.get('tiles'))[:9])}",
                     tiles=g.get('tiles', []), guesses=[g],
                 )
@@ -266,7 +290,7 @@ def rule_yakuhai_pon(board: BoardView) -> Warning | None:
             if m.get('type') in ('pon', 'kakan', 'ankan') and m.get('called') in HONORS:
                 return Warning(
                     'R3_yakuhai_pon', 'warn', p,
-                    f"{SEAT_NAMES[p]}家碰了{m['called']}（役牌），有役",
+                    f"{seat_label(board, p)}碰了{m['called']}（役牌），有役",
                     f"副露含役牌 {m['called']}；该家已确定有役，打牌注意",
                     tiles=[m['called']],
                 )
@@ -282,7 +306,7 @@ def rule_kokushi(board: BoardView) -> Warning | None:
         for g in guesses:
             if g['yaku'] == '国士无双':
                 return Warning('R4_kokushi', 'warn', p,
-                               f"{SEAT_NAMES[p]}家疑似国士无双",
+                               f"{seat_label(board, p)}疑似国士无双",
                                "门清无副露、幺九种类多且大量打中张", tiles=g.get('tiles', []), guesses=[g])
     return None
 
@@ -296,7 +320,7 @@ def rule_chiitoi(board: BoardView) -> Warning | None:
         for g in guesses:
             if g['yaku'] == '七对子':
                 return Warning('R5_chiitoi', 'warn', p,
-                               f"{SEAT_NAMES[p]}家疑似七对子",
+                               f"{seat_label(board, p)}疑似七对子",
                                "牌河对子多、无副露", tiles=g.get('tiles', []), guesses=[g])
     return None
 
@@ -310,7 +334,7 @@ def rule_dora_heavy(board: BoardView) -> Warning | None:
         for g in guesses:
             if g['yaku'].startswith('宝牌'):
                 return Warning('R6_dora_heavy', 'warn', p,
-                               f"{SEAT_NAMES[p]}家可能走宝牌路线（高打点）",
+                               f"{seat_label(board, p)}可能走宝牌路线（高打点）",
                                "牌河/副露中宝牌多", tiles=g.get('tiles', []), guesses=[g])
     return None
 
@@ -332,7 +356,7 @@ def rule_late_reach(board: BoardView) -> Warning | None:
             continue
         if board.turn >= TH_LATE_REACH_TURN:
             return Warning('R8_late_reach', 'warn', p,
-                           f"{SEAT_NAMES[p]}家晚立直，可能大牌，谨慎",
+                           f"{seat_label(board, p)}晚立直，可能大牌，谨慎",
                            f"第{board.turn}巡才立直，多为准备大牌或愚形")
     return None
 
@@ -392,8 +416,12 @@ class WarningEngine:
             conf = best.get('confidence', 0) if best else (0.6 if pw else 0)
             tiles = _as_tiles_list(best.get('tiles') if best else (pw[0].tiles if pw else []))[:6]
             reason = pw[0].reason if pw else '无副露 · 未立直' if not board.reach[p] else '已立直'
+            rel = relative_seat(p, board.seat)
+            wind = wind_of(p, board.oya) if board.oya is not None else ''
             out.append({
                 'seat': p, 'name': SEAT_NAMES[p], 'level': level,
+                'rel': rel, 'rel_name': RELATIVE_NAMES.get(rel, ''),
+                'wind': wind,
                 'yaku': yaku, 'confidence': round(conf, 2),
                 'tiles': tiles, 'reason': reason,
             })

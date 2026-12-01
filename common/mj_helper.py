@@ -278,6 +278,7 @@ class GameInfo:
     my_tsumohai:str = None          # new drawn tile if any
     self_reached:bool = False       # if self is in REACH state
     self_seat:int = None            # self seat index
+    oya:int = None                  # 庄家座位号（座位0..3中谁坐东）
     player_reached:list[bool] = field(default_factory=lambda: [False]*4)  # players in REACH state
     is_first_round:bool = False     # if self first round has not passed
     safe_tiles:list = field(default_factory=list)  # genbutsu: tiles safe vs all reached opponents (normalized base codes)

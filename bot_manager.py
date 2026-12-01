@@ -70,10 +70,13 @@ class BotManager:
         if getattr(self.st, 'enable_skin_unlock', False):
             try:
                 from game.skin_unlock import SkinUnlock
-                _su = SkinUnlock()
+                _su = SkinUnlock(
+                    fast_mode=getattr(self.st, 'skin_unlock_fast', False),
+                    emoji_unlock=getattr(self.st, 'enable_emoji_unlock', False))
                 self.mitm_server.ws_data_addon.skin_unlock = _su
                 self.mitm_server.ws_data_addon.skin_unlock_enabled = True
-                LOGGER.warning('SKIN UNLOCK ENABLED: local visual only, ban risk!')
+                LOGGER.warning('SKIN UNLOCK ENABLED (fast=%s, emoji=%s): local visual only, ban risk!',
+                               _su.fast_mode, _su.emoji_unlock)
             except Exception as e:
                 LOGGER.warning('Skin unlock init failed: %s', e)
 
@@ -473,7 +476,14 @@ class BotManager:
                 if self.browser.is_overlay_working() is False:
                     LOGGER.debug("Bot manager attempting turning on browser overlay")
                     self.browser.start_overlay()
-                    # self._update_overlay_guide()
+                    # 预热上次记录的雀魂静态资源，减少首次进游戏等待
+                    if getattr(self.st, 'enable_skin_unlock', False) and getattr(self.st, 'skin_unlock_prewarm', True):
+                        try:
+                            urls = list(self.mitm_server.ws_data_addon.resource_urls)
+                            if urls:
+                                self.browser.prewarm_resources(urls)
+                        except Exception as e:
+                            LOGGER.debug('prewarm trigger failed: %s', e)
             else:
                 if self.browser.is_overlay_working():
                     LOGGER.debug("Bot manager turning off browser overlay")
@@ -739,7 +749,7 @@ class BotManager:
                     visible[i] += 1
         uke = analyze.ukeire(hand34, visible)['ukeire'] if hand34 else 0
         return BoardView(
-            seat=gs.seat, turn=ks.turn,
+            seat=gs.seat, turn=ks.turn, oya=ks.oya,
             discards=[list(x) for x in ks.discard_order_by_player],
             melds=[list(x) for x in ks.melds_by_player],
             reach=list(ks.player_reach),
@@ -775,7 +785,14 @@ class BotManager:
             return f"🚨 {danger[0].title}"
         gi = self.get_game_info()
         if gi and gi.in_alert:
-            return f"⚠ 警戒 T{gi.turn} | 立直{gi.n_other_reach()}家"
+            # 立直家相对方位（下家/对家/上家）
+            from game.warning_rules import relative_seat, RELATIVE_NAMES
+            reach_names = []
+            for p, reached in enumerate(gi.player_reached):
+                if reached and p != gi.self_seat:
+                    reach_names.append(RELATIVE_NAMES.get(relative_seat(p, gi.self_seat), ''))
+            who = '、'.join(reach_names)
+            return f"⚠ 警戒 T{gi.turn} | 立直{gi.n_other_reach()}家" + (f"({who})" if who else '')
         return ''
 
     def _get_analysis_lines(self) -> list[str]:

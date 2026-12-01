@@ -298,7 +298,8 @@ def js_clear_threats(canvas_id, w, h):
             f"if (c && c.getContext) c.getContext('2d').clearRect(0, 0, {w}, {h}); }})();")
 
 
-def js_draw_threat_radar(canvas_id, w, h, threats, theme='jade', opacity=0.86, scale=1.0):
+def js_draw_threat_radar(canvas_id, w, h, threats, theme='jade', opacity=0.86, scale=1.0,
+                         offset_x=0, offset_y=0):
     """方案A：顶部四家威胁雷达条。每项 {'name','level','yaku','confidence','tiles'}。"""
     p = _theme(theme)
     n = len(threats)
@@ -309,13 +310,16 @@ def js_draw_threat_radar(canvas_id, w, h, threats, theme='jade', opacity=0.86, s
     gap = int(w * 0.012)
     card_w = int((w - 2 * pad - (n - 1) * gap) / n)
     card_h = int(fs * 5.4)
-    y = int(h * 0.018)
+    y = int(h * 0.018) + offset_y
     # level -> border/glow color
     LV = {'danger': '#f07c7c', 'warn': '#f5d98a', 'safe': 'rgba(255,255,255,0.18)'}
     rows = []
     for t in threats:
+        rel = str(t.get('rel_name', ''))
+        wind = str(t.get('wind', ''))
+        label = f"{rel}({wind})" if rel and wind else (rel or wind or str(t.get('name', '')))
         rows.append({
-            'name': str(t.get('name', '')),
+            'name': label,
             'level': t.get('level', 'safe'),
             'yaku': str(t.get('yaku', '')),
             'conf': float(t.get('confidence', 0)),
@@ -329,7 +333,7 @@ def js_draw_threat_radar(canvas_id, w, h, threats, theme='jade', opacity=0.86, s
   const DATA = {_js(rows)};
   const LV = {_js(LV)};
   const BG = {_js(p['bg'])}, ACCENT = {_js(p['accent'])};
-  const X0 = {pad}, Y0 = {y}, CW = {card_w}, CH = {card_h}, GAP = {gap}, FS = {fs};
+  const X0 = {pad + offset_x}, Y0 = {y}, CW = {card_w}, CH = {card_h}, GAP = {gap}, FS = {fs};
   ctx.clearRect(0, 0, c.width, Y0 + CH + 6);
   DATA.forEach((d, i) => {{
     const x = X0 + i * (CW + GAP);
@@ -369,16 +373,18 @@ def js_draw_threat_radar(canvas_id, w, h, threats, theme='jade', opacity=0.86, s
 }})();"""
 
 
-# 雀魂 16:9 牌桌上四家的近似位置（ normalized 0~1，可按需微调）
+# 雀魂 16:9 牌桌上四家的近似位置（normalized 0~1，按【相对我的位置】索引）
+# 相对位置：0=我 1=下家(右) 2=对家(上) 3=上家(左)——与 relative_seat 一致
 SEAT_BADGE_POS = {
-    0: (0.50, 0.12),   # 对家（上）
-    1: (0.03, 0.42),   # 上家（左）
-    2: (0.97, 0.42),   # 下家（右）
-    3: (0.50, 0.80),   # 自己（下）—— 自己一般不画
+    1: (0.97, 0.42),   # 下家（右）
+    2: (0.50, 0.12),   # 对家（上）
+    3: (0.03, 0.42),   # 上家（左）
+    # 0=自己，不画徽章
 }
 
 
-def js_draw_seat_badges(canvas_id, w, h, threats, theme='jade', opacity=0.9, scale=1.0):
+def js_draw_seat_badges(canvas_id, w, h, threats, theme='jade', opacity=0.9, scale=1.0,
+                        offset_x=0, offset_y=0):
     """方案C：在每个对手座位附近画小徽章。"""
     p = _theme(theme)
     fs = max(10, int(h / 62 * scale))
@@ -387,12 +393,12 @@ def js_draw_seat_badges(canvas_id, w, h, threats, theme='jade', opacity=0.9, sca
     for t in threats:
         if t.get('level') == 'safe':
             continue   # 无异常不画徽章，保持画面干净
-        seat = t.get('seat')
-        if seat not in SEAT_BADGE_POS:
+        rel = t.get('rel')
+        if rel not in SEAT_BADGE_POS:
             continue
-        nx, ny = SEAT_BADGE_POS[seat]
+        nx, ny = SEAT_BADGE_POS[rel]
         badges.append({
-            'x': int(w * nx), 'y': int(h * ny),
+            'x': int(w * nx) + offset_x, 'y': int(h * ny) + offset_y,
             'text': f"{t.get('name','')}·{t.get('yaku','')}",
             'pct': f"{int(float(t.get('confidence',0))*100)}%",
             'tiles': ' '.join(str(x) for x in t.get('tiles', [])[:3]),

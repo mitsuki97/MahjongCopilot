@@ -3,6 +3,7 @@ import threading
 import asyncio
 import queue
 import json
+import os
 import struct
 from dataclasses import dataclass
 from urllib.parse import urlparse, parse_qs
@@ -60,6 +61,14 @@ class WSDataInterceptor:
         except Exception:
             self._liqi_proto = None
         self._skin_flow_ends = set()   # 已经因解锁重置过的 WS flow
+        self.resource_urls: list[str] = []   # 见过的雀魂 CDN 静态资源 URL（供预热缓存）
+        self._prewarm_file = utils.sub_file(Folder.BROWSER_DATA, 'prewarm_urls.json')
+        try:
+            if os.path.exists(self._prewarm_file):
+                with open(self._prewarm_file, encoding='utf-8') as f:
+                    self.resource_urls = json.load(f)[:200]
+        except Exception:
+            pass
 
     def _apply_skin_unlock(self, flow, msg):
         """全解锁改包：必须在转发前改 message.content。失败绝不影响正常转发。"""
@@ -171,8 +180,30 @@ class WSDataInterceptor:
     def replace_next_msg(self):
         pass
     
+    def _remember_resource_url(self, url: str):
+        """记住雀魂静态资源 URL（图片/贴图/模型清单），供下次启动时预热缓存。"""
+        low = url.lower()
+        # 只收静态资源（贴图/字体/模型），跳过接口与证书
+        if not any(ext in low for ext in ('.png', '.jpg', '.webp', '.atlas', '.bin', '.mp4', '.svg')):
+            return
+        if url in self.resource_urls:
+            return
+        self.resource_urls.append(url)
+        if len(self.resource_urls) > 200:
+            self.resource_urls = self.resource_urls[-200:]
+        try:
+            with open(self._prewarm_file, 'w', encoding='utf-8') as f:
+                json.dump(self.resource_urls, f)
+        except Exception:
+            pass
+
     def request(self, flow: HTTPFlow):
         """ handler for request"""
+        if self.skin_unlock_enabled:
+            try:
+                self._remember_resource_url(flow.request.url)
+            except Exception:
+                pass
         parsed_url = urlparse(flow.request.url)
         if parsed_url.hostname == "majsoul-hk-client.cn-hongkong.log.aliyuncs.com":
             qs = parse_qs(parsed_url.query)

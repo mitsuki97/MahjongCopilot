@@ -34,7 +34,10 @@ def _default_skin(character_id: int) -> int:
 class SkinUnlock:
     """全解锁改包器。持全量 ID 表与本地配置。"""
 
-    def __init__(self, max_data_path: str | None = None):
+    def __init__(self, max_data_path: str | None = None,
+                 fast_mode: bool = False, emoji_unlock: bool = False):
+        self.fast_mode = fast_mode
+        self.emoji_unlock = emoji_unlock
         if max_data_path is None:
             max_data_path = str(Path(__file__).resolve().parent.parent / 'resources' / 'max_data.json')
         self.max_data = {}
@@ -259,6 +262,15 @@ class SkinUnlock:
             c.skin = self._skin_for(character_id)
         except Exception:
             pass
+        # 表情解锁（默认关闭）：填当前角色的专属表情。
+        # 警告：别人看到的仍是其原角色表情，对局里发专属表情≈自爆卡车。
+        if self.emoji_unlock:
+            try:
+                emojis = self.max_data.get('emoji', {}).get(str(character_id), [])
+                if emojis:
+                    c.extra_emoji.extend([int(x) for x in emojis])
+            except Exception:
+                pass
 
     def _unlock_character_info(self, info):
         """角色 + 皮肤 + 好感度 + 传记 全解锁。"""
@@ -270,7 +282,15 @@ class SkinUnlock:
             self._fill_character(c, int(cid))
         if hasattr(info, 'skins'):
             info.ClearField('skins')
-            info.skins.extend([int(x) for x in self.max_data.get('skin', [])])
+            if self.fast_mode:
+                # 快速模式：每角色只保留 1 个默认皮肤（≤122个），
+                # 避免首次进游戏拉 494 套美术资源导致长时间等待。
+                seen = set()
+                for sid in self.characters.values():
+                    if sid not in seen:
+                        seen.add(sid); info.skins.append(int(sid))
+            else:
+                info.skins.extend([int(x) for x in self.max_data.get('skin', [])])
         if hasattr(info, 'main_character_id'):
             info.main_character_id = self.character
         for field in ('hidden_characters', 'finished_endings', 'rewarded_endings', 'character_sort'):
@@ -289,12 +309,16 @@ class SkinUnlock:
         original = list(bag.items)
         bag.ClearField('items')
         for it in original:
-            if it.item_id not in self.max_data.get('item', []):
-                bag.items.add().CopyFrom(it)
-        for iid in self.max_data.get('item', []):
-            it = bag.items.add(); it.item_id = int(iid); it.stack = 1
-        for iid in self.max_data.get('loading_image', []):
-            it = bag.items.add(); it.item_id = int(iid); it.stack = 1
+            bag.items.add().CopyFrom(it)
+        if self.fast_mode:
+            # 快速模式：只补默认加载图（不塞 487 物品 + 269 图）
+            for iid in self.max_data.get('loading_image', [])[:3]:
+                it = bag.items.add(); it.item_id = int(iid); it.stack = 1
+        else:
+            for iid in self.max_data.get('item', []):
+                it = bag.items.add(); it.item_id = int(iid); it.stack = 1
+            for iid in self.max_data.get('loading_image', []):
+                it = bag.items.add(); it.item_id = int(iid); it.stack = 1
 
     def _unlock_titles(self, d):
         if not hasattr(d, 'title_list'):
@@ -323,27 +347,37 @@ class SkinUnlock:
                 players = list(d.players)
                 robots = list(getattr(d, 'robots', []))
                 for p in players:
-                    if hasattr(p, 'character'):
-                        self._fill_character(p.character, getattr(p.character, 'charid', 200001))
                     if getattr(p, 'account_id', None) == self.account_id:
+                        # 仅改自己的角色：charid + skin + avatar 一起改，
+                        # 否则游戏里只有头像变、3D模型还是原来的。
+                        if hasattr(p, 'character'):
+                            self._fill_character(p.character, self.character)
                         p.avatar_id = self._skin_for(self.character)
+                    else:
+                        # 其他玩家只补满级好感度，不动 charid
+                        if hasattr(p, 'character'):
+                            self._fill_character(p.character, getattr(p.character, 'charid', 200001))
                 for p in robots:
                     if hasattr(p, 'character'):
                         self._fill_character(p.character, getattr(p.character, 'charid', 200001))
             elif method == '.lq.Lobby.createRoom':
                 d = pb.ResCreateRoom.FromString(payload)
                 for p in d.room.persons:
-                    if hasattr(p, 'character'):
-                        self._fill_character(p.character, getattr(p.character, 'charid', 200001))
                     if getattr(p, 'account_id', None) == self.account_id:
+                        if hasattr(p, 'character'):
+                            self._fill_character(p.character, self.character)
                         p.avatar_id = self._skin_for(self.character)
+                    elif hasattr(p, 'character'):
+                        self._fill_character(p.character, getattr(p.character, 'charid', 200001))
             elif method == '.lq.Lobby.fetchRoom':
                 d = pb.ResSelfRoom.FromString(payload)
                 for p in d.room.persons:
-                    if hasattr(p, 'character'):
-                        self._fill_character(p.character, getattr(p.character, 'charid', 200001))
                     if getattr(p, 'account_id', None) == self.account_id:
+                        if hasattr(p, 'character'):
+                            self._fill_character(p.character, self.character)
                         p.avatar_id = self._skin_for(self.character)
+                    elif hasattr(p, 'character'):
+                        self._fill_character(p.character, getattr(p.character, 'charid', 200001))
             else:
                 return False
             blocks[1]['data'] = d.SerializeToString()

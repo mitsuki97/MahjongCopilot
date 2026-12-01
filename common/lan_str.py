@@ -92,12 +92,17 @@ class LanStr:
     SHADOW_MJAPI_URL = "Shadow endpoint URL"
     HUD_DATA_MODE = "Analysis Mode"
     HUD_DATA_MODES = ["Realtime", "Replay only", "Off"]
+    RESET_HUD_POS = "Reset HUD panel positions"
     ENABLE_REPLAY = "Save Game Logs for Replay"
     ENABLE_WARNING_ENGINE = "Rule-based Warning (Defense)"
     WARNING_DISPLAY = "Warning Display"
     WARNING_DISPLAY_OPTIONS = ["Top radar bar", "Seat badges", "Both", "Off"]
     ENABLE_SKIN_UNLOCK = "[!] Unlock all skins/characters (LOCAL visual only, BAN RISK)"
     SKIN_UNLOCK_WARNING = "WARNING: modifying game network data. LOCAL VISUAL ONLY - others still see your original character. MAY CAUSE ACCOUNT BAN. Use at your own risk."
+    SKIN_UNLOCK_FAST = "Fast mode (skip 494 skins / full bag, faster first game)"
+    SKIN_UNLOCK_PREWARM = "Prewarm assets before entering game"
+    ENABLE_EMOJI_UNLOCK = "Unlock character emojis (others still see YOUR ORIGINAL emoji - MAY EXPOSE)"
+    EMOJI_UNLOCK_WARNING = "WARNING: unlocked emojis are local only. Others see your original character's emoji; sending a new emoji in-game may expose that you use a mod."
     
     # Status
     MAIN_THREAD  = "Main Thread"
@@ -258,12 +263,17 @@ class LanStrZHS(LanStr):
     SHADOW_MJAPI_URL = "影子端点 URL"
     HUD_DATA_MODE = "分析模式"
     HUD_DATA_MODES = ["实时", "仅复盘", "关闭"]
+    RESET_HUD_POS = "重置 HUD 面板位置"
     ENABLE_REPLAY = "保存牌谱供复盘"
     ENABLE_WARNING_ENGINE = "规则预警(防御)"
     WARNING_DISPLAY = "预警呈现"
     WARNING_DISPLAY_OPTIONS = ["顶部四家雷达", "座位徽章", "两者都要", "关闭"]
     ENABLE_SKIN_UNLOCK = "⚠️ 解锁全角色/皮肤/装扮/称号/好感度（仅本地显示，有封号风险）"
     SKIN_UNLOCK_WARNING = "警告：此功能修改游戏网络数据，仅本地视觉生效，别人看到的仍是原角色；可能导致封号，风险自负。"
+    SKIN_UNLOCK_FAST = "快速模式（只给每角色1个皮肤，首次进游戏更快）"
+    SKIN_UNLOCK_PREWARM = "进游戏前预热资源"
+    ENABLE_EMOJI_UNLOCK = "解锁角色专属表情（别人看到的仍是原表情，可能暴露作弊）"
+    EMOJI_UNLOCK_WARNING = "警告：表情仅本地生效，别人看到的是你原角色的表情；对局中发新表情可能暴露你用了修改工具。"
     
     # Status
     MAIN_THREAD  = "主程序"
