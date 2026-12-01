@@ -35,7 +35,8 @@ class SkinUnlock:
     """全解锁改包器。持全量 ID 表与本地配置。"""
 
     def __init__(self, max_data_path: str | None = None,
-                 fast_mode: bool = False, emoji_unlock: bool = False):
+                 fast_mode: bool = False, emoji_unlock: bool = False,
+                 config_path: str | None = None):
         self.fast_mode = fast_mode
         self.emoji_unlock = emoji_unlock
         if max_data_path is None:
@@ -46,7 +47,11 @@ class SkinUnlock:
                 self.max_data = json.load(f)
         except Exception as e:
             LOGGER.warning('max_data.json load failed: %s', e)
-        # 本地配置：先做 A 方案全解锁，用默认看板娘
+        # 配置文件：选择持久化（关闭程序后不丢）
+        self.config_path = config_path or str(
+            Path(__file__).resolve().parent.parent / 'skin_unlock_config.json')
+
+        # 默认配置：全解锁 + 默认看板娘
         self.character = DEFAULT_CHARACTER
         self.characters: dict[int, int] = {}
         for c in self.max_data.get('character', []):
@@ -59,9 +64,54 @@ class SkinUnlock:
         self.emoji = False
         self.bianjietishi = False
         self.account_id = None
+        self._load_config()
 
     def is_available(self) -> bool:
         return bool(self.max_data.get('character')) and hasattr(pb, 'ResFetchInfo')
+
+    # ------------------------------------------------------------------
+    # 配置持久化：选的角色/皮肤/称号关程序后保留
+    # ------------------------------------------------------------------
+    def _load_config(self):
+        try:
+            if not Path(self.config_path).exists():
+                return
+            with open(self.config_path, encoding='utf-8') as f:
+                cfg = json.load(f)
+            if isinstance(cfg.get('character'), int):
+                self.character = cfg['character']
+            chars = cfg.get('characters', {})
+            if isinstance(chars, dict):
+                for k, v in chars.items():
+                    self.characters[int(k)] = int(v)
+            if isinstance(cfg.get('title'), int):
+                self.title = cfg['title']
+            if isinstance(cfg.get('nickname'), str):
+                self.nickname = cfg['nickname']
+            if isinstance(cfg.get('loading_image'), list):
+                self.loading_image = list(cfg['loading_image'])
+            if isinstance(cfg.get('views_index'), int):
+                self.views_index = cfg['views_index']
+            LOGGER.info('Skin unlock config loaded: character=%s, %d custom skins',
+                        self.character, len(chars))
+        except Exception as e:
+            LOGGER.debug('skin unlock config load failed: %s', e)
+
+    def save_config(self):
+        """把当前选择写到磁盘（_remember_request 变更后调用）。"""
+        try:
+            cfg = {
+                'character': self.character,
+                'characters': {str(k): int(v) for k, v in self.characters.items()},
+                'title': self.title,
+                'nickname': self.nickname,
+                'loading_image': self.loading_image,
+                'views_index': self.views_index,
+            }
+            with open(self.config_path, 'w', encoding='utf-8') as f:
+                json.dump(cfg, f, ensure_ascii=False)
+        except Exception as e:
+            LOGGER.debug('skin unlock config save failed: %s', e)
 
     # ------------------------------------------------------------------
     # 主入口
@@ -160,6 +210,11 @@ class SkinUnlock:
             elif method == '.lq.Lobby.loginBeat':
                 d = pb.ReqLoginBeat.FromString(payload)
                 self.contract = d.contract
+            # 选择类请求变更后落盘，关闭程序也不丢
+            if method in ('.lq.Lobby.changeMainCharacter', '.lq.Lobby.changeCharacterSkin',
+                          '.lq.Lobby.useTitle', '.lq.Lobby.setLoadingImage',
+                          '.lq.Lobby.saveCommonViews', '.lq.Lobby.useCommonView'):
+                self.save_config()
         except Exception as e:
             LOGGER.debug('remember request failed: %s', e)
 
