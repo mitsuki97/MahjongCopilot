@@ -33,8 +33,16 @@ def wrap_res(msg_id: int, method: str, res_cls, proto) -> bytes:
 
 def test_default_skin():
     s = SkinUnlock()
-    assert s._skin_for(200001) == 4000101
-    assert s.characters[DEFAULT_CHARACTER] == 4000101
+    assert s._skin_for(200001) == 400101   # MajsoulMax: '40'+'01'+'01'
+    assert s.characters[DEFAULT_CHARACTER] == 400101
+
+
+def test_all_default_skins_are_valid():
+    """全部角色的默认皮肤 ID 必须在皮肤表内，否则客户端美术资源缺失→黑屏。"""
+    s = SkinUnlock()
+    skins = {int(x) for x in s.max_data['skin']}
+    for c in s.max_data['character']:
+        assert s._skin_for(int(c)) in skins, f'invalid skin for character {c}'
 
 
 def test_unlock_character_info(unlocker):

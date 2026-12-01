@@ -25,7 +25,10 @@ DEFAULT_SKIN = '40{}01'
 
 
 def _default_skin(character_id: int) -> int:
-    return int(DEFAULT_SKIN.format(str(character_id)[-3:].zfill(3)))
+    # 与 MajsoulMax 一致：'40' + str(c)[4:] + '01'
+    # 例如 200001 -> '40'+'01'+'01' = 400101（皮肤表里的合法 ID）
+    # 错误地取后3位会得到 4000101（不存在）-> 客户端美术资源缺失 -> 黑屏
+    return int('40' + str(character_id)[4:] + '01')
 
 
 class SkinUnlock:
