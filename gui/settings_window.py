@@ -476,6 +476,13 @@ class SettingsWindow(tk.Toplevel):
                         text=self.st.lan().SKIN_UNLOCK_PREWARM,
                         width=std_wid*2).grid(row=cur_row, column=2, columnspan=2, **args_entry)
         cur_row += 1
+        self.static_cache_var = tk.BooleanVar(value=self.st.static_cache_enabled)
+        ttk.Checkbutton(main_frame, variable=self.static_cache_var,
+                        text=self.st.lan().STATIC_CACHE,
+                        width=std_wid*3).grid(row=cur_row, column=0, columnspan=2, **args_entry)
+        ttk.Button(main_frame, text=self.st.lan().CLEAR_STATIC_CACHE,
+                   command=self._on_clear_static_cache).grid(row=cur_row, column=2, columnspan=2, **args_entry)
+        cur_row += 1
         self.enable_emoji_unlock_var = tk.BooleanVar(value=self.st.enable_emoji_unlock)
         ttk.Checkbutton(main_frame, variable=self.enable_emoji_unlock_var,
                         text=self.st.lan().ENABLE_EMOJI_UNLOCK,
@@ -658,6 +665,7 @@ class SettingsWindow(tk.Toplevel):
         self.st.enable_skin_unlock = self.enable_skin_unlock_var.get()
         self.st.skin_unlock_fast = self.skin_unlock_fast_var.get()
         self.st.skin_unlock_prewarm = self.skin_unlock_prewarm_var.get()
+        self.st.static_cache_enabled = self.static_cache_var.get()
         self.st.enable_emoji_unlock = self.enable_emoji_unlock_var.get()
         wd_opts = self.st.lan().WARNING_DISPLAY_OPTIONS
         self.st.warning_display = (('radar','badges','both','off')[wd_opts.index(self.warning_display_var.get())]
@@ -678,6 +686,20 @@ class SettingsWindow(tk.Toplevel):
         # modal dialog closes, so the user sees exactly one prompt.
         self.destroy()
         
+
+    def _on_clear_static_cache(self):
+        """清空静态资源磁盘缓存。"""
+        try:
+            from common.utils import sub_folder
+            cache_dir = sub_folder('static_cache')
+            n = 0
+            for f in cache_dir.iterdir():
+                if f.is_file():
+                    f.unlink(); n += 1
+            messagebox.showinfo(self.st.lan().SETTINGS,
+                                f"{self.st.lan().CLEAR_STATIC_CACHE}: {n}", parent=self)
+        except Exception as e:
+            messagebox.showerror('⚠', str(e), parent=self)
 
     def _on_reset_hud_pos(self):
         """清空所有 HUD 面板拖动偏移，恢复默认位置。"""

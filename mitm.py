@@ -8,7 +8,7 @@ import struct
 from dataclasses import dataclass
 from urllib.parse import urlparse, parse_qs
 from mitmproxy.http import HTTPFlow
-from mitmproxy import options
+from mitmproxy import http, options
 from mitmproxy.tools.dump import DumpMaster
 import common.utils as utils
 from common.utils import Folder
@@ -63,6 +63,11 @@ class WSDataInterceptor:
         self._skin_flow_ends = set()   # 已经因解锁重置过的 WS flow
         self.resource_urls: list[str] = []   # 见过的雀魂 CDN 静态资源 URL（供预热缓存）
         self._prewarm_file = utils.sub_file(Folder.BROWSER_DATA, 'prewarm_urls.json')
+        # 磁盘静态资源缓存（角色/皮肤/牌面）：首次下载后落盘，命中直接返回
+        self.static_cache_dir = utils.sub_folder('static_cache')
+        self.static_cache_enabled = True
+        self.static_cache_hits = 0
+        self.static_cache_misses = 0
         try:
             if os.path.exists(self._prewarm_file):
                 with open(self._prewarm_file, encoding='utf-8') as f:
@@ -197,11 +202,74 @@ class WSDataInterceptor:
         except Exception:
             pass
 
+    def _is_static_resource_url(self, url: str) -> bool:
+        """判断是否为雀魂静态资源（图片/字体/贴图/模型/音频）。
+        雀魂资源多数是 UUID 无扩展名，靠路径关键字 + host 判定。"""
+        low = url.lower()
+        if any(ext in low for ext in ('.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg',
+                                      '.atlas', '.bin', '.mp4', '.mp3', '.ttf', '.woff')):
+            return True
+        if any(k in low for k in ('/extendres/', '/res/', '/texture', '/assetbundle',
+                                  '/character/', '/charactor/', '/skin/', '/effect/')):
+            return True
+        return False
+
+    @staticmethod
+    def _cache_key(url: str) -> str:
+        import hashlib
+        return hashlib.sha1(url.encode('utf-8')).hexdigest()
+
+    def _serve_from_cache(self, flow: HTTPFlow, url: str) -> bool:
+        """命中磁盘缓存则直接构造响应，返回 True。"""
+        key = self._cache_key(url)
+        path = self.static_cache_dir / key
+        if not path.exists():
+            return False
+        try:
+            data = path.read_bytes()
+            if not data:
+                return False
+            # 缓存文件首 64 字节存 content-type（UTF-8），其余是 body
+            ctype = data[:64].decode('utf-8', 'ignore').strip() or 'application/octet-stream'
+            body = data[64:]
+            flow.response = http.Response.make(200, body, {'Content-Type': ctype})
+            self.static_cache_hits += 1
+            return True
+        except Exception:
+            return False
+
+    def response(self, flow: HTTPFlow):
+        """响应到达时把静态资源落盘缓存（首次下载）。"""
+        if not self.static_cache_enabled or not self.skin_unlock_enabled:
+            return
+        try:
+            url = flow.request.url
+            if not self._is_static_resource_url(url):
+                return
+            if flow.response is None or flow.response.status_code != 200:
+                return
+            key = self._cache_key(url)
+            path = self.static_cache_dir / key
+            if path.exists():
+                return
+            # 头部固定 64 字节存 content-type（不足补空格），与读取端一致
+            ctype = flow.response.headers.get('Content-Type', 'application/octet-stream')[:64]
+            ctype_bytes = ctype.encode('utf-8')[:64].ljust(64, b' ')
+            data = ctype_bytes + flow.response.content
+            path.write_bytes(data)
+            self.static_cache_misses += 1
+        except Exception:
+            pass
+
     def request(self, flow: HTTPFlow):
         """ handler for request"""
         if self.skin_unlock_enabled:
             try:
                 self._remember_resource_url(flow.request.url)
+                # 静态资源命中磁盘缓存 → 直接返回，秒开
+                if self.static_cache_enabled and self._is_static_resource_url(flow.request.url):
+                    if self._serve_from_cache(flow, flow.request.url):
+                        return
             except Exception:
                 pass
         parsed_url = urlparse(flow.request.url)

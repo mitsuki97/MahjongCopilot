@@ -75,6 +75,8 @@ class BotManager:
                     emoji_unlock=getattr(self.st, 'enable_emoji_unlock', False))
                 self.mitm_server.ws_data_addon.skin_unlock = _su
                 self.mitm_server.ws_data_addon.skin_unlock_enabled = True
+                self.mitm_server.ws_data_addon.static_cache_enabled = getattr(
+                    self.st, 'static_cache_enabled', True)
                 LOGGER.warning('SKIN UNLOCK ENABLED (fast=%s, emoji=%s): local visual only, ban risk!',
                                _su.fast_mode, _su.emoji_unlock)
             except Exception as e:

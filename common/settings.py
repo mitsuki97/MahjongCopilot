@@ -70,6 +70,7 @@ class Settings:
         self.enable_skin_unlock:bool = self._get_value("enable_skin_unlock", False, self.valid_bool)
         self.skin_unlock_fast:bool = self._get_value("skin_unlock_fast", False, self.valid_bool)
         self.skin_unlock_prewarm:bool = self._get_value("skin_unlock_prewarm", True, self.valid_bool)
+        self.static_cache_enabled:bool = self._get_value("static_cache_enabled", True, self.valid_bool)
         self.enable_emoji_unlock:bool = self._get_value("enable_emoji_unlock", False, self.valid_bool)
         
         # AI Model settings

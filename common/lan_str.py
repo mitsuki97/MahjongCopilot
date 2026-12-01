@@ -101,6 +101,8 @@ class LanStr:
     SKIN_UNLOCK_WARNING = "WARNING: modifying game network data. LOCAL VISUAL ONLY - others still see your original character. MAY CAUSE ACCOUNT BAN. Use at your own risk."
     SKIN_UNLOCK_FAST = "Fast mode (skip 494 skins / full bag, faster first game)"
     SKIN_UNLOCK_PREWARM = "Prewarm assets before entering game"
+    STATIC_CACHE = "Disk cache for game assets (first download, instant after)"
+    CLEAR_STATIC_CACHE = "Clear asset cache"
     ENABLE_EMOJI_UNLOCK = "Unlock character emojis (others still see YOUR ORIGINAL emoji - MAY EXPOSE)"
     EMOJI_UNLOCK_WARNING = "WARNING: unlocked emojis are local only. Others see your original character's emoji; sending a new emoji in-game may expose that you use a mod."
     
@@ -272,6 +274,8 @@ class LanStrZHS(LanStr):
     SKIN_UNLOCK_WARNING = "警告：此功能修改游戏网络数据，仅本地视觉生效，别人看到的仍是原角色；可能导致封号，风险自负。"
     SKIN_UNLOCK_FAST = "快速模式（只给每角色1个皮肤，首次进游戏更快）"
     SKIN_UNLOCK_PREWARM = "进游戏前预热资源"
+    STATIC_CACHE = "静态资源磁盘缓存（首次下载，之后秒开）"
+    CLEAR_STATIC_CACHE = "清理资源缓存"
     ENABLE_EMOJI_UNLOCK = "解锁角色专属表情（别人看到的仍是原表情，可能暴露作弊）"
     EMOJI_UNLOCK_WARNING = "警告：表情仅本地生效，别人看到的是你原角色的表情；对局中发新表情可能暴露你用了修改工具。"
     
