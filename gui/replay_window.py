@@ -19,6 +19,10 @@ class ReplayWindow(tk.Toplevel):
         self.minsize(480, 360)
         parent_x, parent_y = parent.winfo_x(), parent.winfo_y()
         self.geometry(f'+{parent_x+20}+{parent_y+20}')
+        from . import theme as THEME
+        style = ttk.Style(self)
+        THEME.apply_theme(style)
+        THEME.style_toplevel(self)
 
         main = ttk.Frame(self, padding=16)
         main.pack(expand=True, fill='both')
@@ -28,8 +32,9 @@ class ReplayWindow(tk.Toplevel):
 
         self.stats_var = tk.StringVar(value='加载中...')
         self.stats_label = ttk.Label(main, textvariable=self.stats_var,
-                                     font=('Consolas', 12), justify=tk.LEFT,
-                                     anchor=tk.NW, wraplength=430)
+                                     font=(THEME.FONT_MONO, 12), justify=tk.LEFT,
+                                     anchor=tk.NW, wraplength=430,
+                                     foreground=THEME.TEXT_PRIMARY)
         self.stats_label.pack(expand=True, fill='both', anchor=tk.NW)
 
         btn_frame = ttk.Frame(main)

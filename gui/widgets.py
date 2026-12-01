@@ -19,7 +19,8 @@ class ToggleSwitch(tk.Frame):
             height: widget height
             font_size: font size
             command: callback function when button is clicked"""
-        super().__init__(master, height=height,width=height)
+        from . import theme as THEME
+        super().__init__(master, height=height, width=height, bg=THEME.BG_DEEP)
         self.pack_propagate(False)
         
         # Load images for on and off states
@@ -33,10 +34,11 @@ class ToggleSwitch(tk.Frame):
         
         # Set initial state
         self.is_on = False
-        self.img_label = tk.Label(self, image=self.img_off)
+        self.img_label = tk.Label(self, image=self.img_off, bg=THEME.BG_DEEP)
         self.img_label.pack(side="top", pady=(0, 10))
         font = GUI_STYLE.font_normal(size=font_size)
-        self.text_label = tk.Label(self, text=text, font=font)
+        self.text_label = tk.Label(self, text=text, font=font,
+                                   bg=THEME.BG_DEEP, fg=THEME.TEXT_PRIMARY)
         self.text_label.pack(side="top")
         if command:
             self.command = command
@@ -77,7 +79,8 @@ class ToggleSwitch(tk.Frame):
         
     def _on_enter(self, _event=None):
         """Highlight the label when mouse enters."""
-        self.img_label.config(background="light blue")
+        from . import theme as THEME
+        self.img_label.config(background=THEME.BG_ELEVATED)
         
 
     def _on_leave(self, _event=None):
@@ -231,7 +234,10 @@ class ToolBar(tk.Frame):
         """ Add a button on toolbar"""        
         img = tk.PhotoImage(file = Path(Folder.RES) / img_file)
         img = img.subsample(int(img.width()/self.height), int(img.height()/self.height))
-        btn = tk.Button(self, image=img, width=self.height, height=self.height, command=command)
+        from . import theme as THEME
+        btn = tk.Button(self, image=img, width=self.height, height=self.height, command=command,
+                        bg=THEME.BG_ELEVATED, activebackground=THEME.BORDER,
+                        relief='flat', bd=1, highlightbackground=THEME.BORDER)
         btn.image = img  # Keep a reference to prevent image from being garbage collected
         btn.img_file = img_file
         btn.pack(side=tk.LEFT, padx=4, pady=4)
@@ -260,7 +266,9 @@ class ToolBar(tk.Frame):
 class StatusBar(tk.Frame):
     """ Status bar with multiple columns"""
     def __init__(self, master, n_cols:int):
-        super().__init__(master, highlightbackground='gray', highlightthickness=0)
+        from . import theme as THEME
+        super().__init__(master, bg=THEME.BG_PANEL,
+                         highlightbackground=THEME.BORDER, highlightthickness=0)
         self.n_cols = n_cols
         self.columns:list[tk.Frame] = []
         # Style
@@ -274,11 +282,12 @@ class StatusBar(tk.Frame):
 
     def _create_column(self, index:int) -> tk.Frame:
          # Background color for the column
+        from . import theme as THEME
+        column_frame = tk.Frame(self, bg=THEME.BG_PANEL,
+                                highlightbackground=THEME.BORDER, highlightthickness=1)
         if index < self.n_cols - 1:
-            column_frame = tk.Frame(self, highlightbackground='gray', highlightthickness=1)
             column_frame.pack(side=tk.LEFT, padx=1, pady=1, expand=False)
         else:
-            column_frame = tk.Frame(self, highlightbackground='gray', highlightthickness=1)
             column_frame.pack(side=tk.LEFT, padx=1, pady=1, expand=True, fill=tk.X)
 
         # Label with icon and text

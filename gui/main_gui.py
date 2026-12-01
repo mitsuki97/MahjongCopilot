@@ -16,6 +16,7 @@ from common.settings import Settings
 from common.mj_helper import GameInfo, MJAI_TILE_2_UNICODE
 from updater import Updater, UpdateStatus
 from .utils import GUI_STYLE
+from . import theme as THEME
 from .settings_window import SettingsWindow
 from .help_window import HelpWindow
 from .replay_window import ReplayWindow
@@ -44,6 +45,7 @@ class MainGUI(tk.Tk):
         GUI_STYLE.set_dpi_scaling(scaling_factor)
         style = ttk.Style(self)
         GUI_STYLE.set_style_normal(style)
+        THEME.style_toplevel(self)
         # icon resources:
         self.icon_green = sub_file(Folder.RES,'green.png')
         self.icon_red = sub_file(Folder.RES,'red.png')
@@ -66,7 +68,7 @@ class MainGUI(tk.Tk):
         self.title(self.st.lan().APP_TITLE)        
         
         # container for grid control
-        self.grid_frame = tk.Frame(self)
+        self.grid_frame = tk.Frame(self, bg=THEME.BG_DEEP)
         self.grid_frame.pack(fill=tk.BOTH, expand=True)
         self.grid_frame.grid_columnconfigure(0, weight=1)
         grid_args = {'column':0, 'sticky': tk.EW, 'padx': 5, 'pady': 2}
@@ -114,7 +116,7 @@ class MainGUI(tk.Tk):
             self.tb2, self.st.lan().AUTO_JOIN_GAME, tb_ht, font_size=sw_ft_sz, command=self._on_switch_autojoin_clicked)
         self.switch_autojoin.pack(**pack_args)
         # combo boxrd for auto join level and mode
-        _frame = tk.Frame(self.tb2)
+        _frame = tk.Frame(self.tb2, bg=THEME.BG_DEEP)
         _frame.pack(**pack_args)
         self.auto_join_level_var = tk.StringVar(value=self.st.lan().GAME_LEVELS[self.st.auto_join_level])
         options = self.st.lan().GAME_LEVELS
@@ -145,7 +147,7 @@ class MainGUI(tk.Tk):
         # clipped by a fixed-height Label.
         self.ai_guide_var = tk.StringVar()
         self.ai_guide_var.trace_add('write', lambda *_: self._sync_ai_guide_text())
-        guide_frame = tk.Frame(self.grid_frame)
+        guide_frame = tk.Frame(self.grid_frame, bg=THEME.BG_DEEP)
         guide_frame.grid(row=cur_row, **grid_args)
         self.grid_frame.grid_rowconfigure(cur_row, weight=1)
         guide_frame.grid_columnconfigure(0, weight=1)
@@ -163,6 +165,7 @@ class MainGUI(tk.Tk):
         guide_scrollbar.grid(row=0, column=1, sticky=tk.NS)
         self.text_ai_guide.configure(yscrollcommand=guide_scrollbar.set)
         self.text_ai_guide.tag_configure('guide', justify=tk.LEFT, spacing1=2, spacing3=2)
+        THEME.style_text(self.text_ai_guide, 13)
         self.text_ai_guide.configure(state=tk.DISABLED)
 
         # === game info ===
@@ -177,7 +180,9 @@ class MainGUI(tk.Tk):
             textvariable=self.gameinfo_var,
             height=2, anchor=tk.W, justify=tk.LEFT,
             font=GUI_STYLE.font_normal("Segoe UI Emoji",22),
-            relief=tk.SUNKEN, padx=5,pady=5,
+            relief=tk.FLAT, padx=5,pady=5,
+            bg=THEME.BG_PANEL, fg=THEME.TEXT_PRIMARY,
+            highlightbackground=THEME.BORDER,
             )
         self.text_gameinfo.grid(row=cur_row, **grid_args)
         self.grid_frame.grid_rowconfigure(cur_row, weight=1)
@@ -188,14 +193,15 @@ class MainGUI(tk.Tk):
         _label.grid(row=cur_row, **grid_args)
         self.grid_frame.grid_rowconfigure(cur_row, weight=0)
         cur_row += 1
-        self.warning_frame = tk.Frame(self.grid_frame)
+        self.warning_frame = tk.Frame(self.grid_frame, bg=THEME.BG_DEEP)
         self.warning_frame.grid(row=cur_row, **grid_args)
         self.grid_frame.grid_rowconfigure(cur_row, weight=1)
         self.text_warnings = tk.Text(
             self.warning_frame, height=4, wrap=tk.WORD,
             font=GUI_STYLE.font_normal("Microsoft YaHei", 10),
-            relief=tk.SUNKEN, padx=4, pady=4,
+            relief=tk.FLAT, padx=4, pady=4,
         )
+        THEME.style_text(self.text_warnings, 10)
         self.text_warnings.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         w_scroll = ttk.Scrollbar(self.warning_frame, orient=tk.VERTICAL,
                                  command=self.text_warnings.yview)

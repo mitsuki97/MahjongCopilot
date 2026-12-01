@@ -46,6 +46,9 @@ class Settings:
         self.hud_theme:str = self._get_value("hud_theme", "jade", self.valid_hud_theme)
         self.hud_opacity:float = self._get_value("hud_opacity", 0.62, lambda x: isinstance(x,(int,float)) and 0.2 <= x <= 0.95)
         self.hud_scale:float = self._get_value("hud_scale", 1.0, lambda x: isinstance(x,(int,float)) and 0.7 <= x <= 1.6)
+        # HUD 位置像素偏移（在默认布局基础上平移，正负均可）
+        self.hud_offset_x:int = self._get_value("hud_offset_x", 0, lambda x: isinstance(x,int) and -400 <= x <= 400)
+        self.hud_offset_y:int = self._get_value("hud_offset_y", 0, lambda x: isinstance(x,int) and -300 <= x <= 300)
         self.fullscreen_browser:bool = self._get_value("fullscreen_browser", False, self.valid_bool)
 
         # 辅助学习/防御分析 HUD 数据项开关

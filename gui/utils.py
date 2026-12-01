@@ -15,15 +15,9 @@ class GuiStyle:
         
 
     def set_style_normal(self, style:ttk.Style):
-        """ Set style for ttk widgets"""
-        style.configure("TLabel", font=("Microsoft YaHei", self.font_size))
-        style.configure(
-            "TButton",
-            background="#4CAF50", foreground="black",
-            font=("Microsoft YaHei", self.font_size),
-            relief="raised",
-            borderwidth=2,
-            )
+        """ Set unified dark-modern theme for ttk widgets."""
+        from .theme import apply_theme
+        apply_theme(style, self.font_size)
         
     
     def font_normal(self, family:str=None, size:int=None):

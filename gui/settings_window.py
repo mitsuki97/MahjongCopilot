@@ -32,6 +32,8 @@ class SettingsWindow(tk.Toplevel):
         
         style = ttk.Style(self)
         GUI_STYLE.set_style_normal(style)
+        from .theme import style_toplevel
+        style_toplevel(self)
         self.create_widgets()
         
 

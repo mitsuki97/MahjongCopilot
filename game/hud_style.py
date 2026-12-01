@@ -101,13 +101,16 @@ const glass = (x, y, w, h, r, alpha) => {
 
 
 def js_draw_guide(canvas_id, w, h, line1, option_title, options,
-                  style='card', theme='jade', opacity=0.62, scale=1.0):
+                  style='card', theme='jade', opacity=0.62, scale=1.0,
+                  offset_x=0, offset_y=0):
     """Build JS that clears the guide region and draws styled AI guidance.
 
     options: list of (text, percentage_float) where percentage is 0..1
     """
     p = _theme(theme)
     x, y, bw, bh = guide_geometry(w, h, style, scale, len(options))
+    x += offset_x
+    y += offset_y
     fs = max(12, int(h / 45 * scale))
     ls = max(5, int(fs / 2))
     opts = [[str(t), f"{float(pct) * 100:.0f}%"] for t, pct in options]
@@ -234,7 +237,8 @@ def js_clear_guide(canvas_id, w, h, style='card', scale=1.0, num_options=4):
 
 
 
-def js_draw_analysis(canvas_id, w, h, lines, style='card', theme='jade', opacity=0.55, scale=1.0):
+def js_draw_analysis(canvas_id, w, h, lines, style='card', theme='jade', opacity=0.55, scale=1.0,
+                     offset_x=0, offset_y=0):
     """绘制辅助学习/防御分析面板（左下角上方）。纯 canvas 绘制，无 CSS 依赖。"""
     p = _theme(theme)
     fs = max(11, int(h / 52 * scale))
@@ -242,8 +246,8 @@ def js_draw_analysis(canvas_id, w, h, lines, style='card', theme='jade', opacity
     n = len(lines)
     bw = int(w * 0.30 * scale)
     bh = int((fs + ls) * n + fs * 0.8)
-    x = int(w * 0.02)
-    y = int(h * 0.55 - bh)   # 左下角 botleft 之上
+    x = int(w * 0.02) + offset_x
+    y = int(h * 0.55 - bh) + offset_y   # 左下角 botleft 之上
     rows = [[str(t)] for t in lines]
     return f"""
 (() => {{

@@ -60,7 +60,12 @@ class GameBrowser:
         self._overlay_lock = threading.Lock()
 
     def __del__(self):
-        self.stop()
+        """兜底清理：正常路径由 bot_manager 显式 stop(join_thread=True)，
+        这里只做非阻塞信号，避免在 GC 线程里 join 死锁。"""
+        try:
+            self.stop()
+        except Exception:
+            pass
 
     def start(self, url:str, proxy:str=None, width:int=None, height:int=None, enable_chrome_ext:bool=False, fullscreen:bool=False):
         """ Launch the browser in a thread, and start processing action queue
@@ -277,6 +282,12 @@ class GameBrowser:
             getattr(self.st, 'hud_scale', 1.0),
         )
 
+    def _hud_offset(self):
+        """Return (offset_x, offset_y) pixel offsets from settings."""
+        if self.st is None:
+            return (0, 0)
+        return (getattr(self.st, 'hud_offset_x', 0), getattr(self.st, 'hud_offset_y', 0))
+
     def is_overlay_working(self):
         """ return True if overlay is on and working"""
         if self.page is None:
@@ -382,9 +393,11 @@ class GameBrowser:
         if not self.is_overlay_working():
             return
         style, theme, opacity, scale = self._hud_conf()
+        ox, oy = self._hud_offset()
         js = hud_style.js_draw_analysis(
             self._canvas_id, self.width, self.height, lines,
-            style=style, theme=theme, opacity=max(0.3, min(0.8, opacity)), scale=scale)
+            style=style, theme=theme, opacity=max(0.3, min(0.8, opacity)), scale=scale,
+            offset_x=ox, offset_y=oy)
         self.page.evaluate(js)
 
     def setup_detail_toggle(self):
@@ -588,11 +601,13 @@ class GameBrowser:
         if not self.is_overlay_working():
             return
         style, theme, opacity, scale = self._hud_conf()
+        ox, oy = self._hud_offset()
         # remember last options count so clear() erases the exact region
         self._last_option_count = len(options)
         js_code = hud_style.js_draw_guide(
             self._canvas_id, self.width, self.height, line1, option_title, options,
-            style=style, theme=theme, opacity=opacity, scale=scale)
+            style=style, theme=theme, opacity=opacity, scale=scale,
+            offset_x=ox, offset_y=oy)
         self.page.evaluate(js_code)
         # _last_guide is updated in the GUI thread (overlay_update_guidance)
         # under _overlay_lock; do not write it here to avoid a data race.
@@ -647,13 +662,6 @@ class GameBrowser:
             opacity=max(0.15, min(0.5, opacity * 0.45)))
         self.page.evaluate(js_code)
         # _last_botleft_text is updated in the GUI thread (overlay_update_botleft).
-
-    def _overlay_update_indicators(self, bars:list):
-        """ Update the indicators on overlay """
-        # TODO
-        for x,y,height in bars:
-            pass
-
 
     def _action_screen_shot(self, res_queue:queue.Queue, time_ms:int=5000):
         """ take screen shot from browser page

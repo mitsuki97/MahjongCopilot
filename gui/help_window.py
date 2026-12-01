@@ -26,6 +26,10 @@ class HelpWindow(tk.Toplevel):
         self.win_size = (750, 700)
         self.geometry(f"{self.win_size[0]}x{self.win_size[1]}")  # Set the window size
         # self.resizable(False, False)
+        from . import theme as THEME
+        style = ttk.Style(self)
+        THEME.apply_theme(style)
+        THEME.style_toplevel(self)
 
         self.html_text:str = None
         self.html_box = HTMLScrolledText(
@@ -34,7 +38,7 @@ class HelpWindow(tk.Toplevel):
             state=tk.DISABLED)
         self.html_box.pack(padx=10, pady=10, side=tk.TOP, fill=tk.BOTH, expand=True)        
 
-        self.frame_bot = tk.Frame(self, height=30)
+        self.frame_bot = tk.Frame(self, height=30, bg=THEME.BG_DEEP)
         self.frame_bot.pack(expand=True, fill=tk.X, padx=10, pady=10)
         col_widths = [int(w*self.win_size[0]) for w in (0.1, 0.4, 0.1)]
         for idx, width in enumerate(col_widths):
