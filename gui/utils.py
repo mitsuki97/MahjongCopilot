@@ -44,28 +44,62 @@ class GuiStyle:
 
 
 def add_hover_text(widget:tk.Widget, text:str):
-    """ Add a hover string label when mouse is over the widget"""
-    widget.bind("<Enter>", lambda event: _on_hover(widget, text))
-    widget.bind("<Leave>", lambda event: _on_leave_hover(widget))
-    
-    
+    """Add a hover string label when mouse is over the widget.
+
+    The tooltip Label is created once per widget and then reused: entering
+    only updates its text/position and places it, leaving only forgets it.
+    This avoids the destroy/recreate churn that made rapid mouse movement
+    flicker. Bindings are reset so repeated calls (e.g. Timer._stop_timer)
+    do not accumulate duplicate handlers.
+    """
+    # Reset any prior bindings so this function is idempotent per widget.
+    widget.unbind("<Enter>")
+    widget.unbind("<Leave>")
+
+    def _enter(_event=None):
+        _on_hover(widget, text)
+
+    def _leave(_event=None):
+        _on_leave_hover(widget)
+
+    widget.bind("<Enter>", _enter)
+    widget.bind("<Leave>", _leave)
+
+
 def _on_hover(wdg:tk.Widget, text:str):
-    # display a hover label with text
+    # display a hover label with text, reusing a single Label per widget
     toplvl = wdg.winfo_toplevel()
-    wdg.original_bg = wdg.cget("background")
-    wdg.configure(background="light blue")
-    wdg.hover_text = tk.Label(toplvl, text=text, bg="lightyellow", highlightbackground="black", highlightthickness=1)
+    tooltip = getattr(wdg, 'hover_text', None)
+    if tooltip is None or not tooltip.winfo_exists():
+        tooltip = tk.Label(
+            toplvl, text=text, bg="lightyellow",
+            highlightbackground="black", highlightthickness=1)
+        wdg.hover_text = tooltip
+    else:
+        tooltip.configure(text=text)
+    # Only tk widgets expose -background; ttk widgets do not.
+    if isinstance(wdg, tk.Button) or isinstance(wdg, tk.Label):
+        try:
+            if not hasattr(wdg, 'original_bg'):
+                wdg.original_bg = wdg.cget("background")
+            wdg.configure(background="light blue")
+        except tk.TclError:
+            pass
     x = wdg.winfo_rootx() - toplvl.winfo_rootx() + wdg.winfo_width()
-    y = wdg.winfo_rooty() - toplvl.winfo_rooty() + wdg.winfo_height() //2
-    wdg.hover_text.place(x=x, y=y, anchor=tk.W)
-    
+    y = wdg.winfo_rooty() - toplvl.winfo_rooty() + wdg.winfo_height() // 2
+    tooltip.place(x=x, y=y, anchor=tk.W)
+
 
 def _on_leave_hover(wdg:tk.Widget):
-    # destroy the hover label
-    if hasattr(wdg, "hover_text"):
-        wdg.hover_text.destroy()
-    if hasattr(wdg, "original_bg"):
-        wdg.configure(background=wdg.original_bg)
+    # hide (but do not destroy) the hover label
+    tooltip = getattr(wdg, 'hover_text', None)
+    if tooltip is not None and tooltip.winfo_exists():
+        tooltip.place_forget()
+    if hasattr(wdg, 'original_bg'):
+        try:
+            wdg.configure(background=wdg.original_bg)
+        except tk.TclError:
+            pass
         
 
 def crop_image_from_top_left(image:Image, width, height):

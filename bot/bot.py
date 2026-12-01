@@ -2,6 +2,7 @@
 implement wrappers for supportting different bot types
 """
 import json
+import copy
 from abc import ABC, abstractmethod
 
 from common.log_helper import LOGGER
@@ -68,10 +69,15 @@ class Bot(ABC):
         # default implementation is to iterate and feed to bot
         if len(input_list) == 0:
             return None
-        for msg in input_list[:-1]:
-            msg['can_act'] = False
+        # Build a new list with shallow copies for all but the last message so we
+        # never mutate the caller's dicts (adds 'can_act': False to intermediates).
+        msgs = [
+            dict(msg, can_act=False) if i < len(input_list) - 1 else msg
+            for i, msg in enumerate(input_list)
+        ]
+        for msg in msgs[:-1]:
             self.react(msg)
-        last_reaction = self.react(input_list[-1])
+        last_reaction = self.react(msgs[-1])
         return last_reaction
 
 
@@ -82,6 +88,9 @@ class BotMjai(Bot):
         
         self.mjai_bot = None
         self.ignore_next_turn_self_reach:bool = False
+        # REACH 预演：缓存第一次从真实 bot 取到的 reach_dahai，避免 C 扩展 bot 不可 deepcopy 时反复不可逆推进引擎
+        self._cached_reach_dahai:dict = None
+        self._reach_dahai_supported:bool = True   # 克隆预演不可用时退化为缓存方案
         
     
     @property
@@ -98,6 +107,9 @@ class BotMjai(Bot):
         engine = self._get_engine(mode)
         if not engine:
             raise BotNotSupportingMode(mode)
+        # Reset per-game reach cache when a new game initializes the bot
+        self._cached_reach_dahai = None
+        self._reach_dahai_supported = True
         if mode == GameMode.MJ4P:
             try:
                 import libriichi
@@ -129,14 +141,34 @@ class BotMjai(Bot):
         # Special treatment for self reach output msg
         # mjai only outputs dahai msg after the reach msg
         if reaction['type'] == MjaiType.REACH and reaction['actor'] == self.seat:  # Self reach
-            # get the subsequent dahai message,
-            # appeding it to the reach reaction msg as 'reach_dahai' key
-            LOGGER.debug("Send reach msg to get reach_dahai. Cannot go back to unreach!")
-            # TODO make a clone of mjai_bot so reach can be tested to get dahai without affecting the game
-
+            # Get the subsequent dahai message and append it as 'reach_dahai'.
+            # Feeding the explicit reach msg to the real bot is irreversible (cannot
+            # go back to unreach), so try to dry-run on a deep copy of the engine first.
             reach_msg = {'type': MjaiType.REACH, 'actor': self.seat}
-            reach_dahai_str = self.mjai_bot.react(json.dumps(reach_msg))
-            reach_dahai = json.loads(reach_dahai_str)
-            reaction['reach_dahai'] = reach_dahai
+            reach_dahai = None
+            if self._reach_dahai_supported:
+                try:
+                    bot_clone = copy.deepcopy(self.mjai_bot)
+                    reach_dahai_str = bot_clone.react(json.dumps(reach_msg))
+                    if reach_dahai_str is not None:
+                        reach_dahai = json.loads(reach_dahai_str)
+                except Exception as e:
+                    # libriichi.mjai.Bot is a C-extension type and may not be deepcopy-able.
+                    # Fall back to querying the real bot exactly once per game, then reuse
+                    # the cached result; avoid advancing the engine on every duplicate reach.
+                    LOGGER.warning("Cannot deepcopy mjai bot for reach dry-run (%s); "
+                                   "falling back to cached reach_dahai", e)
+                    self._reach_dahai_supported = False
+            if reach_dahai is None and not self._reach_dahai_supported:
+                if self._cached_reach_dahai is not None:
+                    reach_dahai = self._cached_reach_dahai
+                else:
+                    LOGGER.debug("Send reach msg to real bot to obtain reach_dahai (one time)")
+                    reach_dahai_str = self.mjai_bot.react(json.dumps(reach_msg))
+                    if reach_dahai_str is not None:
+                        reach_dahai = json.loads(reach_dahai_str)
+                        self._cached_reach_dahai = reach_dahai
+            if reach_dahai is not None:
+                reaction['reach_dahai'] = reach_dahai
             self.ignore_next_turn_self_reach = True     # ignore very next reach msg
         return reaction

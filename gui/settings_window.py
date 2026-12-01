@@ -5,7 +5,7 @@ from tkinter import ttk, messagebox
 from common.utils import Folder
 from common.utils import list_children
 from common.log_helper import LOGGER
-from common.settings import Settings
+from common.settings import Settings, HUD_STYLES, HUD_THEMES
 from common.lan_str import LAN_OPTIONS
 from bot import MODEL_TYPE_STRINGS
 from .utils import GUI_STYLE, add_hover_text
@@ -16,8 +16,8 @@ class SettingsWindow(tk.Toplevel):
         super().__init__(parent)
         self.st = setting
 
-        self.geometry('700x675')
-        self.minsize(700,675)        
+        self.geometry('700x820')
+        self.minsize(700,820)
         # self.resizable(False, False)
         # set position: within main window
         parent_x = parent.winfo_x()
@@ -38,9 +38,46 @@ class SettingsWindow(tk.Toplevel):
     def create_widgets(self):
         """ Create widgets for settings dialog"""
         self.title(self.st.lan().SETTINGS)
-        # Main frame
-        main_frame = ttk.Frame(self, padding="20")
-        main_frame.pack(expand=True, fill="both")        
+        # Wrap all settings in a scrollable canvas so the ~40 flat controls
+        # remain reachable on small displays / high GUI scaling. (A ttk.Notebook
+        # regrouping was deliberately avoided to preserve every existing
+        # setting and the A8 save-validation logic untouched.)
+        container = ttk.Frame(self)
+        container.pack(expand=True, fill=tk.BOTH)
+        canvas = tk.Canvas(container, highlightthickness=0)
+        vscroll = ttk.Scrollbar(container, orient=tk.VERTICAL, command=canvas.yview)
+        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        vscroll.pack(side=tk.RIGHT, fill=tk.Y)
+        canvas.configure(yscrollcommand=vscroll.set)
+        self._settings_canvas = canvas
+        main_frame = ttk.Frame(canvas, padding="20")
+        self._settings_canvas_window = canvas.create_window((0, 0), window=main_frame, anchor=tk.NW)
+        main_frame.bind('<Configure>',
+                        lambda _e: canvas.configure(scrollregion=canvas.bbox('all')))
+        canvas.bind('<Configure>',
+                    lambda e: canvas.itemconfig(self._settings_canvas_window, width=e.width))
+
+        def _on_mousewheel(event):
+            # Windows/macOS use event.delta; Linux uses Button-4/Button-5 below.
+            if getattr(event, 'delta', 0):
+                canvas.yview_scroll(int(-1 * (event.delta / 120)), 'units')
+
+        def _on_scroll_up(_event):
+            canvas.yview_scroll(-3, 'units')
+
+        def _on_scroll_down(_event):
+            canvas.yview_scroll(3, 'units')
+
+        canvas.bind('<MouseWheel>', _on_mousewheel)
+        canvas.bind_all('<MouseWheel>', _on_mousewheel)
+        canvas.bind('<Button-4>', _on_scroll_up)
+        canvas.bind('<Button-5>', _on_scroll_down)
+        main_frame.bind('<MouseWheel>', _on_mousewheel)
+        main_frame.bind('<Button-4>', _on_scroll_up)
+        main_frame.bind('<Button-5>', _on_scroll_down)
+        # Remove the app-wide mousewheel binding when this dialog is destroyed.
+        self.bind('<Destroy>',
+                  lambda _e: canvas.unbind_all('<MouseWheel>'), add='+')
         
         pad_args = {"padx":(3, 3), "pady":(3, 2)}
         args_label = {"sticky":"e", **pad_args}
@@ -79,6 +116,12 @@ class SettingsWindow(tk.Toplevel):
             text=self.st.lan().ENABLE_CHROME_EXT, width=std_wid+1)
         auto_launch_entry.grid(row=cur_row, column=3, **args_entry)
         
+        # MITM 总开关（开=Copilot MITM；关=拉起 MahjongVision）
+        cur_row += 1
+        self.enable_mitm_var = tk.BooleanVar(value=self.st.enable_mitm)
+        ttk.Checkbutton(main_frame, variable=self.enable_mitm_var,
+                        text=self.st.lan().ENABLE_MITM,
+                        width=std_wid*4).grid(row=cur_row, column=0, columnspan=3, **args_entry)
         # mitm port
         cur_row += 1
         _label = ttk.Label(main_frame, text=self.st.lan().MITM_PORT)
@@ -94,8 +137,16 @@ class SettingsWindow(tk.Toplevel):
         _label.pack(side=tk.LEFT, **pad_args)
         self.upstream_proxy_var = tk.StringVar(value=self.st.upstream_proxy)
         _entry = ttk.Entry(_frame, textvariable=self.upstream_proxy_var, width=std_wid*2)
-        _entry.pack(side=tk.LEFT, **pad_args)   
-        
+        _entry.pack(side=tk.LEFT, **pad_args)
+
+        # MahjongVision 目录（MITM 关闭时拉起用）
+        cur_row += 1
+        _label = ttk.Label(main_frame, text=self.st.lan().VISION_ROOT)
+        _label.grid(row=cur_row, column=0, **args_label)
+        self.vision_root_var = tk.StringVar(value=self.st.vision_root)
+        ttk.Entry(main_frame, textvariable=self.vision_root_var,
+                  width=std_wid*3).grid(row=cur_row, column=1, columnspan=3, **args_entry)
+
         # Select language
         cur_row += 1
         _label = ttk.Label(main_frame, text=self.st.lan().LANGUAGE)
@@ -122,7 +173,16 @@ class SettingsWindow(tk.Toplevel):
         self.model_type_var = tk.StringVar(value=self.st.model_type)
         select_menu = ttk.Combobox(main_frame, textvariable=self.model_type_var, values=MODEL_TYPE_STRINGS, state="readonly", width=std_wid)
         select_menu.grid(row=cur_row, column=1, **args_entry)
-        
+
+        # Inference device (auto / cpu / cuda)
+        _label = ttk.Label(main_frame, text='Device')
+        _label.grid(row=cur_row, column=2, **args_label)
+        self.model_device_var = tk.StringVar(value=self.st.model_device)
+        select_device = ttk.Combobox(
+            main_frame, textvariable=self.model_device_var,
+            values=['auto', 'cpu', 'cuda'], state='readonly', width=std_wid)
+        select_device.grid(row=cur_row, column=3, **args_entry)
+
         # Select Model File
         model_files = [""] + list_children(Folder.MODEL)
         cur_row += 1
@@ -150,8 +210,10 @@ class SettingsWindow(tk.Toplevel):
         _label = ttk.Label(main_frame, text=self.st.lan().AKAGI_OT_APIKEY)
         _label.grid(row=cur_row, column=0, **args_label)
         self.akagiot_apikey_var = tk.StringVar(value=self.st.akagi_ot_apikey)
-        string_entry = ttk.Entry(main_frame, textvariable=self.akagiot_apikey_var, width=std_wid*4)
-        string_entry.grid(row=cur_row, column=1,columnspan=3,  **args_entry)        
+        string_entry = ttk.Entry(main_frame, textvariable=self.akagiot_apikey_var, width=std_wid*4, show='*')
+        string_entry.grid(row=cur_row, column=1,columnspan=2,  **args_entry)
+        self._add_password_toggle(main_frame, string_entry).grid(row=cur_row, column=3, **args_entry)
+        
         
         # MJAPI url
         cur_row += 1
@@ -174,8 +236,9 @@ class SettingsWindow(tk.Toplevel):
         _label = ttk.Label(main_frame, text=self.st.lan().MJAPI_SECRET)
         _label.grid(row=cur_row, column=0, **args_label)
         self.mjapi_secret_var = tk.StringVar(value=self.st.mjapi_secret)
-        string_entry = ttk.Entry(main_frame, textvariable=self.mjapi_secret_var,width=std_wid*4)
-        string_entry.grid(row=cur_row, column=1,columnspan=3,  **args_entry)
+        string_entry = ttk.Entry(main_frame, textvariable=self.mjapi_secret_var,width=std_wid*4, show='*')
+        string_entry.grid(row=cur_row, column=1,columnspan=2,  **args_entry)
+        self._add_password_toggle(main_frame, string_entry).grid(row=cur_row, column=3, **args_entry)
         
         # MJAPI model
         cur_row += 1
@@ -246,6 +309,113 @@ class SettingsWindow(tk.Toplevel):
         label_settings = ttk.Label(main_frame, text=self.st.lan().SETTINGS_TIPS, width=std_wid*4)
         label_settings.grid(row=cur_row, column=0, columnspan=4, **args_entry)
         
+        # === HUD appearance settings ===
+        cur_row += 1
+        sep = ttk.Separator(main_frame, orient=tk.HORIZONTAL)
+        sep.grid(row=cur_row, column=0, columnspan=4, sticky="ew", pady=5)
+        cur_row += 1
+        _label = ttk.Label(main_frame, text=self.st.lan().HUD_SETTINGS, font=("", 10, "bold"))
+        _label.grid(row=cur_row, column=0, **args_label)
+
+        # HUD style
+        cur_row += 1
+        _label = ttk.Label(main_frame, text=self.st.lan().HUD_STYLE)
+        _label.grid(row=cur_row, column=0, **args_label)
+        style_opts = self.st.lan().HUD_STYLE_OPTIONS
+        style_idx = HUD_STYLES.index(self.st.hud_style) if self.st.hud_style in HUD_STYLES else 0
+        self.hud_style_var = tk.StringVar(value=style_opts[style_idx])
+        _combo = ttk.Combobox(main_frame, textvariable=self.hud_style_var, values=style_opts,
+                              state="readonly", width=std_wid*2)
+        _combo.grid(row=cur_row, column=1, columnspan=2, **args_entry)
+
+        # HUD theme
+        cur_row += 1
+        _label = ttk.Label(main_frame, text=self.st.lan().HUD_THEME)
+        _label.grid(row=cur_row, column=0, **args_label)
+        theme_opts = self.st.lan().HUD_THEME_OPTIONS
+        theme_idx = HUD_THEMES.index(self.st.hud_theme) if self.st.hud_theme in HUD_THEMES else 0
+        self.hud_theme_var = tk.StringVar(value=theme_opts[theme_idx])
+        _combo = ttk.Combobox(main_frame, textvariable=self.hud_theme_var, values=theme_opts,
+                              state="readonly", width=std_wid*2)
+        _combo.grid(row=cur_row, column=1, columnspan=2, **args_entry)
+
+        # HUD opacity + size
+        cur_row += 1
+        _label = ttk.Label(main_frame, text=self.st.lan().HUD_OPACITY)
+        _label.grid(row=cur_row, column=0, **args_label)
+        self.hud_opacity_var = tk.StringVar(value=f"{int(self.st.hud_opacity*100)}%")
+        _combo = ttk.Combobox(main_frame, textvariable=self.hud_opacity_var,
+                              values=[f"{i}%" for i in range(30, 96, 5)],
+                              state="readonly", width=std_wid)
+        _combo.grid(row=cur_row, column=1, **args_entry)
+        _label = ttk.Label(main_frame, text=self.st.lan().HUD_SCALE)
+        _label.grid(row=cur_row, column=2, **args_label)
+        self.hud_scale_var = tk.StringVar(value=f"{int(self.st.hud_scale*100)}%")
+        _combo = ttk.Combobox(main_frame, textvariable=self.hud_scale_var,
+                              values=[f"{i}%" for i in range(70, 161, 10)],
+                              state="readonly", width=std_wid)
+        _combo.grid(row=cur_row, column=3, **args_entry)
+
+        # Fullscreen toggle
+        cur_row += 1
+        self.fullscreen_var = tk.BooleanVar(value=self.st.fullscreen_browser)
+        _entry = ttk.Checkbutton(main_frame, variable=self.fullscreen_var,
+                                 text=self.st.lan().FULLSCREEN_BROWSER, width=std_wid*3)
+        _entry.grid(row=cur_row, column=1, columnspan=3, **args_entry)
+
+        # === 学习与防御 HUD 数据项 ===
+        cur_row += 1
+        sep = ttk.Separator(main_frame, orient=tk.HORIZONTAL)
+        sep.grid(row=cur_row, column=0, columnspan=4, sticky="ew", pady=5)
+        cur_row += 1
+        _label = ttk.Label(main_frame, text=self.st.lan().LEARN_SETTINGS, font=("", 10, "bold"))
+        _label.grid(row=cur_row, column=0, **args_label)
+
+        cur_row += 1
+        self.hud_show_shanten_var = tk.BooleanVar(value=self.st.hud_show_shanten_ukeire)
+        ttk.Checkbutton(main_frame, variable=self.hud_show_shanten_var,
+                        text=self.st.lan().HUD_SHOW_SHANTEN_UKEIRE,
+                        width=std_wid*2).grid(row=cur_row, column=0, columnspan=2, **args_entry)
+        self.hud_show_danger_var = tk.BooleanVar(value=self.st.hud_show_danger)
+        ttk.Checkbutton(main_frame, variable=self.hud_show_danger_var,
+                        text=self.st.lan().HUD_SHOW_DANGER,
+                        width=std_wid*2).grid(row=cur_row, column=2, columnspan=2, **args_entry)
+
+        cur_row += 1
+        self.hud_show_suit_var = tk.BooleanVar(value=self.st.hud_show_suit_warning)
+        ttk.Checkbutton(main_frame, variable=self.hud_show_suit_var,
+                        text=self.st.lan().HUD_SHOW_SUIT_WARNING,
+                        width=std_wid*2).grid(row=cur_row, column=0, columnspan=2, **args_entry)
+        self.hud_show_score_var = tk.BooleanVar(value=self.st.hud_show_score)
+        ttk.Checkbutton(main_frame, variable=self.hud_show_score_var,
+                        text=self.st.lan().HUD_SHOW_SCORE,
+                        width=std_wid*2).grid(row=cur_row, column=2, columnspan=2, **args_entry)
+
+        cur_row += 1
+        _label = ttk.Label(main_frame, text=self.st.lan().HUD_DATA_MODE)
+        _label.grid(row=cur_row, column=0, **args_label)
+        modes = self.st.lan().HUD_DATA_MODES
+        mode_idx = ('realtime','replay','off').index(self.st.hud_data_mode) if self.st.hud_data_mode in ('realtime','replay','off') else 0
+        self.hud_data_mode_var = tk.StringVar(value=modes[mode_idx])
+        ttk.Combobox(main_frame, textvariable=self.hud_data_mode_var, values=modes,
+                     state="readonly", width=std_wid).grid(row=cur_row, column=1, **args_entry)
+        self.enable_replay_var = tk.BooleanVar(value=self.st.enable_replay)
+        ttk.Checkbutton(main_frame, variable=self.enable_replay_var,
+                        text=self.st.lan().ENABLE_REPLAY,
+                        width=std_wid*2).grid(row=cur_row, column=2, columnspan=2, **args_entry)
+
+        cur_row += 1
+        self.enable_warning_var = tk.BooleanVar(value=self.st.enable_warning_engine)
+        ttk.Checkbutton(main_frame, variable=self.enable_warning_var,
+                        text=self.st.lan().ENABLE_WARNING_ENGINE,
+                        width=std_wid*2).grid(row=cur_row, column=0, columnspan=2, **args_entry)
+
+        # HUD restart tip
+        cur_row += 1
+        _label = ttk.Label(main_frame, text=self.st.lan().HUD_RESTART_TIP,
+                           foreground="#888888", width=std_wid*4)
+        _label.grid(row=cur_row, column=0, columnspan=4, **args_entry)
+
         # Buttons frame
         button_frame = ttk.Frame(self)
         button_frame.pack(side=tk.BOTTOM, fill=tk.X)
@@ -255,23 +425,49 @@ class SettingsWindow(tk.Toplevel):
         save_button.pack(side=tk.RIGHT, padx=20, pady=20)
         
         
+    def _add_password_toggle(self, parent, entry):
+        """Return a small 👁 button that toggles an Entry's show option."""
+        state = {'shown': False}
+
+        def _toggle():
+            state['shown'] = not state['shown']
+            entry.configure(show='' if state['shown'] else '*')
+            btn.configure(text='🙈' if state['shown'] else '👁')
+
+        btn = ttk.Button(parent, text='👁', width=2, command=_toggle)
+        add_hover_text(btn, 'Show / hide secret')
+        return btn
+
     def _on_save(self):
-        # Get values from entry fields, validate, and save them        
+        # Get values from entry fields, validate, and save them
         # === Process and validate new values ===
-        size_list = self.client_size_var.get().split(' x ')
-        width_new = int(size_list[0])
-        height_new = int(size_list[1])
+        # guard all numeric conversions: malformed input must not crash the save button
+        try:
+            size_list = self.client_size_var.get().split(' x ')
+            width_new = int(size_list[0])
+            height_new = int(size_list[1])
+            mitm_port_new = int(self.mitm_port_var.get())
+            randomized_choice_new:int = int(self.randomized_choice_var.get().split(' ')[0])
+            reply_emoji_new:float = int(self.reply_emoji_var.get().split('%')[0])/100
+        except (ValueError, IndexError, TypeError):
+            messagebox.showerror("⚠", self.st.lan().INVALID_INPUT_PROMPT, parent=self)
+            return
+        if width_new <= 0 or height_new <= 0:
+            messagebox.showerror("⚠", self.st.lan().INVALID_INPUT_PROMPT, parent=self)
+            return
         # url
         ms_url_new = self.ms_url_var.get()
         
         # mitm & proxy inject
-        mitm_port_new = int(self.mitm_port_var.get())
         if not self.st.valid_mitm_port(mitm_port_new):
-            messagebox.showerror("⚠", self.st.lan().MITM_PORT_ERROR_PROMPT)
+            messagebox.showerror("⚠", self.st.lan().MITM_PORT_ERROR_PROMPT, parent=self)
             return
         upstream_proxy_new = self.upstream_proxy_var.get()
         proxy_inject_new = self.proxy_inject_var.get()
-        if upstream_proxy_new != self.st.upstream_proxy or mitm_port_new != self.st.mitm_port or proxy_inject_new != self.st.enable_proxinject:
+        if (upstream_proxy_new != self.st.upstream_proxy
+                or mitm_port_new != self.st.mitm_port
+                or proxy_inject_new != self.st.enable_proxinject
+                or self.enable_mitm_var.get() != self.st.enable_mitm):
             self.mitm_proxinject_updated = True
         
         # language
@@ -288,6 +484,9 @@ class SettingsWindow(tk.Toplevel):
         
         # models
         model_type_new = self.model_type_var.get()
+        model_device_new = self.model_device_var.get()
+        if model_device_new not in ('auto', 'cpu', 'cuda'):
+            model_device_new = 'auto'
         model_file_new = self.model_file_var.get()
         mode_file_3p_new = self.model_file_3p_var.get()
         akagi_url_new = self.akagiot_url_var.get()
@@ -298,6 +497,7 @@ class SettingsWindow(tk.Toplevel):
         mjapi_model_select_new = self.mjapi_model_select_var.get()        
         if (
             self.st.model_type != model_type_new or
+            self.st.model_device != model_device_new or
             self.st.model_file != model_file_new or
             self.st.model_file_3p != mode_file_3p_new or
             self.st.akagi_ot_url != akagi_url_new or
@@ -310,8 +510,6 @@ class SettingsWindow(tk.Toplevel):
             self.model_updated = True
         
         # auto play settings
-        randomized_choice_new:int = int(self.randomized_choice_var.get().split(' ')[0])
-        reply_emoji_new:float = int(self.reply_emoji_var.get().split('%')[0])/100
         try:
             delay_lower_new = self.delay_random_lower_var.get()
             delay_upper_new = self.delay_random_upper_var.get()
@@ -328,11 +526,14 @@ class SettingsWindow(tk.Toplevel):
         self.st.ms_url = ms_url_new
         self.st.enable_chrome_ext = self.enable_extension_var.get()
         self.st.mitm_port = mitm_port_new
+        self.st.enable_mitm = self.enable_mitm_var.get()
+        self.st.vision_root = self.vision_root_var.get().strip()
         self.st.upstream_proxy = upstream_proxy_new
         self.st.language = language_new
         self.st.enable_proxinject = proxy_inject_new
         
         self.st.model_type = model_type_new
+        self.st.model_device = model_device_new
         self.st.model_file = model_file_new
         self.st.model_file_3p = mode_file_3p_new
         self.st.akagi_ot_url = akagi_url_new
@@ -350,10 +551,40 @@ class SettingsWindow(tk.Toplevel):
         self.st.delay_random_lower = delay_lower_new
         self.st.delay_random_upper = delay_upper_new
         
+        # HUD appearance
+        style_opts = self.st.lan().HUD_STYLE_OPTIONS
+        new_style = HUD_STYLES[style_opts.index(self.hud_style_var.get())] if self.hud_style_var.get() in style_opts else self.st.hud_style
+        theme_opts = self.st.lan().HUD_THEME_OPTIONS
+        new_theme = HUD_THEMES[theme_opts.index(self.hud_theme_var.get())] if self.hud_theme_var.get() in theme_opts else self.st.hud_theme
+        self.st.hud_style = new_style
+        self.st.hud_theme = new_theme
+        self.st.hud_opacity = int(self.hud_opacity_var.get().rstrip('%')) / 100
+        self.st.hud_scale = int(self.hud_scale_var.get().rstrip('%')) / 100
+        self.st.fullscreen_browser = self.fullscreen_var.get()
+
+        # 学习与防御 HUD 数据项
+        self.st.hud_show_shanten_ukeire = self.hud_show_shanten_var.get()
+        self.st.hud_show_danger = self.hud_show_danger_var.get()
+        self.st.hud_show_suit_warning = self.hud_show_suit_var.get()
+        self.st.hud_show_score = self.hud_show_score_var.get()
+        data_modes = self.st.lan().HUD_DATA_MODES
+        self.st.hud_data_mode = ('realtime','replay','off')[data_modes.index(self.hud_data_mode_var.get())] if self.hud_data_mode_var.get() in data_modes else 'realtime'
+        self.st.enable_replay = self.enable_replay_var.get()
+        self.st.enable_warning_engine = self.enable_warning_var.get()
+
+        # HUD style/theme/opacity apply live to the browser overlay (no restart needed)
+        try:
+            main_win = self.master  # SettingsWindow's parent is MainGUI
+            bm = getattr(main_win, 'bot_manager', None)
+            if bm is not None and bm.browser is not None:
+                bm.browser.refresh_hud_style()
+        except Exception as _e:
+            LOGGER.warning('Could not refresh HUD style live: %s', _e)
+
         self.st.save_json()
         self.exit_save = True
-        if self.mitm_proxinject_updated:
-            messagebox.showinfo(self.st.lan().SETTINGS, self.st.lan().SETTINGS_TIPS, parent=self, icon='info', type='ok')
+        # The restart hint for MITM/proxy changes is shown by MainGUI after the
+        # modal dialog closes, so the user sees exactly one prompt.
         self.destroy()
         
 

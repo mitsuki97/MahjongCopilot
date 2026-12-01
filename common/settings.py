@@ -1,6 +1,7 @@
 """ Settings file and options """
 
 import json
+import os
 from typing import Callable
 from .log_helper import LOGGER
 from .lan_str import LanStr, LAN_OPTIONS
@@ -8,10 +9,16 @@ from . import utils
 
 DEFAULT_SETTING_FILE = 'settings.json'
 
+# HUD appearance options (kept here so settings validation has no dependency on game modules)
+HUD_STYLES = ('card', 'side', 'pill')       # A: floating card, B: side bar, C: bottom pill
+HUD_THEMES = ('jade', 'azure', 'sakura', 'gold', 'mono')
+
 class Settings:
     """ Settings class to load and save settings to json file"""
     def __init__(self, json_file:str=DEFAULT_SETTING_FILE) -> None:
-        self._json_file = json_file
+        # Always use an absolute path for the settings file, consistent with
+        # utils.sub_file / Folder semantics (sub_file returns an absolute str).
+        self._json_file = str(utils.sub_file('.', json_file))
         self._settings_dict:dict = self.load_json()        
         # read settings or set default values
         # variable names must match keys in json, for saving later
@@ -25,11 +32,30 @@ class Settings:
         self.ms_url:str = self._get_value("ms_url", "https://game.maj-soul.com/1/",self.valid_url)
         self.enable_chrome_ext:bool = self._get_value("enable_chrome_ext", False, self.valid_bool)
         self.mitm_port:int = self._get_value("mitm_port", 10999, self.valid_mitm_port)
+        # MITM 总开关：开=用 MahjongCopilot(MITM 抓包)；关=不启 MITM，自动拉起 MahjongVision(纯视觉)
+        self.enable_mitm:bool = self._get_value("enable_mitm", True, self.valid_bool)
+        self.vision_root:str = self._get_value("vision_root", "")  # MahjongVision 目录；空则用 ../MahjongVision
         self.upstream_proxy:str = self._get_value("upstream_proxy","")  # mitm upstream proxy server e.g. http://ip:port
         self.enable_proxinject:bool = self._get_value("enable_proxinject", False, self.valid_bool)
         self.inject_process_name:str = self._get_value("inject_process_name", "jantama_mahjongsoul")
         self.language:str = self._get_value("language", list(LAN_OPTIONS.keys())[-1], self.valid_language)  # language code
         self.enable_overlay:bool = self._get_value("enable_overlay", True, self.valid_bool) # not shown
+
+        # HUD appearance settings
+        self.hud_style:str = self._get_value("hud_style", "card", self.valid_hud_style)
+        self.hud_theme:str = self._get_value("hud_theme", "jade", self.valid_hud_theme)
+        self.hud_opacity:float = self._get_value("hud_opacity", 0.62, lambda x: isinstance(x,(int,float)) and 0.2 <= x <= 0.95)
+        self.hud_scale:float = self._get_value("hud_scale", 1.0, lambda x: isinstance(x,(int,float)) and 0.7 <= x <= 1.6)
+        self.fullscreen_browser:bool = self._get_value("fullscreen_browser", False, self.valid_bool)
+
+        # 辅助学习/防御分析 HUD 数据项开关
+        self.hud_show_shanten_ukeire:bool = self._get_value("hud_show_shanten_ukeire", True, self.valid_bool)
+        self.hud_show_danger:bool = self._get_value("hud_show_danger", True, self.valid_bool)
+        self.hud_show_suit_warning:bool = self._get_value("hud_show_suit_warning", True, self.valid_bool)
+        self.hud_show_score:bool = self._get_value("hud_show_score", False, self.valid_bool)
+        self.hud_data_mode:str = self._get_value("hud_data_mode", "realtime", self.valid_hud_data_mode)
+        self.enable_replay:bool = self._get_value("enable_replay", True, self.valid_bool)
+        self.enable_warning_engine:bool = self._get_value("enable_warning_engine", True, self.valid_bool)
         
         # AI Model settings
         self.model_type:str = self._get_value("model_type", "Local")
@@ -37,6 +63,8 @@ class Settings:
         # for local model
         self.model_file:str = self._get_value("model_file", "mortal.pth")
         self.model_file_3p:str = self._get_value("model_file_3p", "mortal_3p.pth")
+        # 'auto' keeps the legacy behaviour: use CUDA when available, else CPU.
+        self.model_device:str = self._get_value("model_device", "auto", self.valid_model_device)
         # akagi ot model
         self.akagi_ot_url:str = self._get_value("akagi_ot_url", "")
         self.akagi_ot_apikey:str = self._get_value("akagi_ot_apikey", "")
@@ -63,15 +91,18 @@ class Settings:
         self.auto_join_game:bool = self._get_value("auto_join_game", False, self.valid_bool)
         self.auto_join_level:int = self._get_value("auto_join_level", 1, self.valid_game_level)
         self.auto_join_mode:int = self._get_value("auto_join_mode", utils.GAME_MODES[0], self.valid_game_mode)
-        
+
+        # Alert mode: from this turn number onward, mark "relatively safe" tiles too.
+        # 0 disables. A turn is ~4 discards; default 8 means alert from ~turn 8.
+        self.alert_turn:int = self._get_value("alert_turn", 8, lambda x: isinstance(x, int) and 0 <= x <= 30)
+
         self.save_json()
         LOGGER.info("Settings initialized and saved to %s", self._json_file)
         
     def load_json(self) -> dict:
         """ Load settings from json file into dict"""
         try:
-            full  = utils.sub_file(".", self._json_file)
-            with open(full, 'r',encoding='utf-8') as file:
+            with open(self._json_file, 'r',encoding='utf-8') as file:
                 settings_dict:dict = json.load(file)
         except Exception as e:
             LOGGER.warning("Error loading settings. Will use defaults. Error: %s", e)
@@ -80,12 +111,22 @@ class Settings:
         return settings_dict
     
     def save_json(self):
-        """ Save settings into json file"""
+        """ Save settings into json file atomically (temp file + os.replace)"""
         # save all non-private variables (not starting with "_") into dict
         settings_to_save = {key: value for key, value in self.__dict__.items()
                             if not key.startswith('_') and not callable(value)}
-        with open(self._json_file, 'w', encoding='utf-8') as file:
-            json.dump(settings_to_save, file, indent=4, separators=(', ', ': '))
+        tmp_file = self._json_file + '.tmp'
+        try:
+            with open(tmp_file, 'w', encoding='utf-8') as file:
+                json.dump(settings_to_save, file, indent=4, separators=(', ', ': '))
+            os.replace(tmp_file, self._json_file)
+        finally:
+            # clean up the temporary file if anything went wrong before replace
+            if os.path.exists(tmp_file):
+                try:
+                    os.remove(tmp_file)
+                except OSError:
+                    pass
     
     def _get_value(self, key:str, default_value:any, validator:Callable[[any],bool]=None) -> any:
         """ Get value from settings dictionary, or return default_value if error"""
@@ -126,6 +167,19 @@ class Settings:
             return True
         else:
             return False
+
+    def valid_hud_style(self, value:str) -> bool:
+        return value in HUD_STYLES
+
+    def valid_hud_theme(self, value:str) -> bool:
+        return value in HUD_THEMES
+
+    def valid_hud_data_mode(self, value:str) -> bool:
+        return value in ('realtime', 'replay', 'off')
+
+    def valid_model_device(self, value:str) -> bool:
+        """ return True if value is a supported model device"""
+        return value in ('auto', 'cpu', 'cuda')
         
     def valid_username(self, username:str) -> bool:
         """ return true if username valid"""

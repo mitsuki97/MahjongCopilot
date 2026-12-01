@@ -29,6 +29,13 @@ def cvt_ms2mjai(ms_tile:str) -> str:
         return ms_tile
     
 
+def normalize_mjai_tile(tile:str) -> str:
+    """ Normalize an MJAI tile code to its base suit-rank, ignoring aka-dora red.
+    e.g. '5mr' -> '5m'. Used for genbutsu (safe tile) comparison where red and
+    normal 5 of the same suit are the same tile type. """
+    return {'5mr': '5m', '5pr': '5p', '5sr': '5s'}.get(tile, tile)
+
+
 def cvt_mjai2ms(mjai_tile:str) -> str:
     """ convert mjai tile to majsoul tile"""
     if mjai_tile in TILES_MJAI_2_MS:
@@ -273,6 +280,10 @@ class GameInfo:
     self_seat:int = None            # self seat index
     player_reached:list[bool] = field(default_factory=lambda: [False]*4)  # players in REACH state
     is_first_round:bool = False     # if self first round has not passed
+    safe_tiles:list = field(default_factory=list)  # genbutsu: tiles safe vs all reached opponents (normalized base codes)
+    turn:int = 0                    # approximate turn number this kyoku
+    in_alert:bool = False           # True once turn >= configured alert threshold
+    partial_safe:dict = field(default_factory=dict)  # tile -> count of reached opponents who discarded it (relative safety)
     
     def n_other_reach(self) -> int:
         """ number of other players in reach state"""

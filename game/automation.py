@@ -7,6 +7,7 @@
 # for example, Majsoul before you finish "Chi", another player may "Pon"/"Ron"/..., which cancels your "Chi" action
 
 from dataclasses import dataclass, field
+import copy
 import time
 import random
 import threading
@@ -203,6 +204,7 @@ class AutomationTask:
         self.executor = br
         self._stop_event = threading.Event()        # set event to stop running
         self.last_exe_time:float = -1               # timestamp for the last actionstep execution
+        self.exception:Exception = None             # N8: exception raised during task execution
         
         self._thread:threading.Thread = None        
         
@@ -253,19 +255,26 @@ class AutomationTask:
                 op_step = None
             msg = f"Start executing task: {self.name}, {self.desc}"
             LOGGER.debug(msg)
-            for step in action_steps:
-                if self._stop_event.is_set():
-                    LOGGER.debug("Cancel executing %s. Stop event set",self.name)
-                    return                
-                if game_state:  
-                    # check step change
-                    # operation step change indicates there is new liqi operation, and old action has expired
-                    new_step = game_state.last_op_step
-                    if op_step != new_step and not step.ignore_step_change:
-                        LOGGER.debug("Cancel executing %s due to step change(%d -> %d)", self.name, op_step, new_step)
+            try:
+                for step in action_steps:
+                    if self._stop_event.is_set():
+                        LOGGER.debug("Cancel executing %s. Stop event set",self.name)
                         return
-                self.run_step(step)
-            LOGGER.debug("Finished executing task: %s", self.name)
+                    if game_state:
+                        # check step change
+                        # operation step change indicates there is new liqi operation, and old action has expired
+                        new_step = game_state.last_op_step
+                        if op_step != new_step and not step.ignore_step_change:
+                            LOGGER.debug("Cancel executing %s due to step change(%d -> %d)", self.name, op_step, new_step)
+                            return
+                    self.run_step(step)
+                LOGGER.debug("Finished executing task: %s", self.name)
+            except Exception as e:
+                # N8: never let an unhandled exception disappear silently in the worker thread
+                LOGGER.error("Automation task %s failed: %s", self.name, e, exc_info=True)
+                self.exception = e
+            finally:
+                self._stop_event.set()
         
         self._thread = threading.Thread(
             target=task,
@@ -276,6 +285,11 @@ class AutomationTask:
 
 END_GAME = "Auto_EndGame"
 JOIN_GAME = "Auto_JoinGame"
+
+# A2: timeouts for visual-loop automations (seconds). Prevent infinite blind clicks
+# when template matching never succeeds.
+AUTO_JOIN_TIMEOUT = 120.0
+END_GAME_TIMEOUT = 60.0
 
 class Automation:
     """ Convert mjai reaction messages to browser actions, automating the AI actions on Majsoul.
@@ -428,15 +442,20 @@ class Automation:
         n = self.st.ai_randomize_choice     # randomize strength. 0 = no random, 5 = according to probability
         if n == 0:
             return action
-        mjai_type = action['type']
+        mjai_type = action.get('type')
         if mjai_type == MjaiType.DAHAI:
-            orig_pai = action['pai']
-            options:dict = action['meta_options']            # e.g. {'1m':0.95, 'P':0.045, 'N':0.005, ...}
+            orig_pai = action.get('pai')
+            options = action.get('meta_options') or []   # e.g. [('1m',0.95), ('P',0.045), ...]
             # get dahai options (tile only) from top 3
-            top_ops:list = [(k,v) for k,v in options[:3] if k in MJAI_TILES_SORTED]        
+            top_ops = [(k, v) for k, v in options[:3] if k in MJAI_TILES_SORTED]
+            # guard: no option at all -> keep original action
+            if not top_ops:
+                return action
             #pick from top3 according to probability
             power = 1 / (0.2 * n)
             sum_probs = sum([v**power for k,v in top_ops])
+            if sum_probs <= 0:
+                return action
             top_ops_powered = [(k, v**power/sum_probs) for k,v in top_ops]
             
             # 1. Calculate cumulative probabilities
@@ -448,6 +467,7 @@ class Automation:
             rand_prob = random.random()  # Random float: 0.0 <= x < 1.0
             chosen_pai = orig_pai  # Default in case no option is selected, for safety
             prob = top_ops_powered[0][1]
+            orig_prob = top_ops[0][1]
             for i, cum_prob in enumerate(cumulative_probs):
                 if rand_prob < cum_prob:
                     chosen_pai = top_ops_powered[i][0]  # This is the selected key based on probability
@@ -456,15 +476,15 @@ class Automation:
                     break
                 
             if chosen_pai == orig_pai:  # return original action if no change
-                change_str = f"{action['pai']} Unchanged"
+                change_str = f"{orig_pai} Unchanged"
             else:
-                change_str = f"{action['pai']} -> {chosen_pai}"
+                change_str = f"{orig_pai} -> {chosen_pai}"
             
             # generate new action for changed tile
             tsumogiri = chosen_pai == gi.my_tsumohai
             new_action = {
                 'type': MjaiType.DAHAI,
-                'actor': action['actor'],
+                'actor': action.get('actor'),
                 'pai': chosen_pai,
                 'tsumogiri': tsumogiri
             }
@@ -609,7 +629,7 @@ class Automation:
             return []
         
         op_list:list = liqi_operation['operationList']
-        op_list = op_list.copy()
+        op_list = copy.deepcopy(op_list)   # N3: deep copy so nested dicts are not mutated
         op_list.append({'type': 0})                             # add None/Pass button
         op_list.sort(key=lambda x: ACTION_PIORITY[x['type']])   # sort operation list by priority
         
@@ -795,18 +815,27 @@ class Automation:
         
     def _end_game_iter(self) -> Iterator[ActionStep]:
         # generate action steps for exiting a match until main menu tested
-        while True:
+        # A2: bounded by END_GAME_TIMEOUT; timeout stops the generator so the task finishes
+        # normally (is_running -> False) instead of clicking forever.
+        deadline = time.monotonic() + END_GAME_TIMEOUT
+        retries = 0
+        while time.monotonic() < deadline:
             res, diff = self.g_v.comp_temp(ImgTemp.MAIN_MENU)
             if res:     # stop on main menu
                 LOGGER.debug("Visual sees main menu with diff %.1f", diff)
                 self.ui_state = UiState.MAIN_MENU
                 break
             
+            retries += 1
+            LOGGER.debug("End-game main menu not found (attempt %d), retrying", retries)
             yield ActionStepDelay(random.uniform(2,3))
             
             x,y = Positions.GAMEOVER[0]
             for step in self.steps_randomized_move_click(x,y):
                 yield step
+        else:
+            LOGGER.error("Timed out after %.0fs waiting for main menu during end-game "
+                         "(%d retries)", END_GAME_TIMEOUT, retries)
             
     def automate_join_game(self):
         """ Automate join next game """
@@ -823,13 +852,22 @@ class Automation:
     def _join_game_iter(self) -> Iterator[ActionStep]:
         # generate action steps for joining next game
         
-        while True:     # Wait for main menu
+        # A2: bounded wait for main menu; on timeout stop iterating (no blind clicks)
+        deadline = time.monotonic() + AUTO_JOIN_TIMEOUT
+        retries = 0
+        while time.monotonic() < deadline:     # Wait for main menu
             res, diff = self.g_v.comp_temp(ImgTemp.MAIN_MENU)
             if res:
                 LOGGER.debug("Visual sees main menu with diff %.1f", diff)
                 self.ui_state = UiState.MAIN_MENU
                 break
+            retries += 1
+            LOGGER.debug("Main menu not found (attempt %d), waiting before join", retries)
             yield ActionStepDelay(random.uniform(0.5, 1))
+        else:
+            LOGGER.error("Timed out after %.0fs waiting for main menu before joining game "
+                         "(%d retries)", AUTO_JOIN_TIMEOUT, retries)
+            return   # abort: do not click menus we never saw
         
         # click on Ranked Mode
         x,y = Positions.MENUS[0]
@@ -852,7 +890,12 @@ class Automation:
         yield ActionStepDelay(random.uniform(0.5, 1.5))
         
         # click on mode
-        mode_idx = GAME_MODES.index(self.st.auto_join_mode)
+        try:
+            mode_idx = GAME_MODES.index(self.st.auto_join_mode)
+        except ValueError:
+            LOGGER.error("Unknown auto_join_mode %s, defaulting to %s",
+                         self.st.auto_join_mode, GAME_MODES[0])
+            mode_idx = 0
         x,y = Positions.MODES[mode_idx]
         for step in self.steps_randomized_move_click(x,y):
             yield step    

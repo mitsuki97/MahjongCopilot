@@ -11,15 +11,23 @@ from playwright.sync_api import sync_playwright, BrowserContext, Page
 from common import utils
 from common.utils import Folder, FPSCounter, list_children
 from common.log_helper import LOGGER
+from . import hud_style
+
+# Max time (seconds) a caller will block waiting for a queued mouse action.
+# Prevents the automation thread from hanging forever if the browser thread dies
+# or an action raises before setting its finish event.
+ACTION_WAIT_TIMEOUT = 10.0
 
 class GameBrowser:
     """ Wrapper for Playwright browser controlling maj-soul operations
     Browser runs in a thread, and actions are queued to be processed by the thread"""
 
-    def __init__(self, width:int, height:int):
-        """ Set browser with viewport size (width, height)"""
+    def __init__(self, width:int, height:int, setting=None):
+        """ Set browser with viewport size (width, height)
+        setting: optional Settings instance, used for HUD appearance config"""
         self.width = width
         self.height = height
+        self.st = setting
         self._action_queue = queue.Queue()       # thread safe queue for actions
         self._stop_event = threading.Event()    # set this event to stop processing actions
         self._browser_thread = None
@@ -36,16 +44,25 @@ class GameBrowser:
         self._page_title:str = None
         self._last_update_time:float = 0
         self.zoomlevel_check:float = None
+        self.last_error:str = None          # last browser start/runtime error, for GUI display
 
         # overlay info
         self._canvas_id = None              # for overlay
+        self._detail_btn_id = None          # 角落"详情"小按钮 (DOM)
+        self._detail_panel_id = None        # 详情浮层 (DOM)
+        self._detail_expanded = False
         self._last_botleft_text = None
         self._last_guide = None
+        self._last_analysis = None          # last analysis panel key (dedup)
+        self._last_option_count = 4         # guide option count, for exact clear region
+        self._last_alert_text = None        # top-center alert banner
+        # Lock guarding overlay dedup state shared between GUI thread and BrowserThread
+        self._overlay_lock = threading.Lock()
 
     def __del__(self):
         self.stop()
 
-    def start(self, url:str, proxy:str=None, width:int=None, height:int=None, enable_chrome_ext:bool=False):
+    def start(self, url:str, proxy:str=None, width:int=None, height:int=None, enable_chrome_ext:bool=False, fullscreen:bool=False):
         """ Launch the browser in a thread, and start processing action queue
         params:
             url(str): url of the page to open upon browser launch
@@ -63,15 +80,16 @@ class GameBrowser:
             self.height = height
         self._clear_action_queue()
         self._stop_event.clear()
+        self.last_error = None      # clear previous error on (re)start
         self._browser_thread = threading.Thread(
             target=self._run_browser_and_action_queue,
-            args=(url, proxy, enable_chrome_ext),
+            args=(url, proxy, enable_chrome_ext, fullscreen),
             name="BrowserThread",
             daemon=True)
         self._browser_thread.start()
 
 
-    def _run_browser_and_action_queue(self, url:str, proxy:str, enable_chrome_ext:bool=False):
+    def _run_browser_and_action_queue(self, url:str, proxy:str, enable_chrome_ext:bool=False, fullscreen:bool=False):
         """ run browser and keep processing action queue (blocking)"""
         
         if proxy:
@@ -99,17 +117,19 @@ class GameBrowser:
                     self.context = chromium.launch_persistent_context(
                         user_data_dir=utils.sub_folder(Folder.BROWSER_DATA),
                         headless=False,
-                        viewport={'width': self.width, 'height': self.height},
+                        viewport=(None if fullscreen else {'width': self.width, 'height': self.height}),
                         proxy=proxy_object,
                         ignore_default_args=["--enable-automation"],
-                        args=[
+                        args=(["--kiosk"] if fullscreen else []) + [
                             "--noerrdialogs",
                             "--no-sandbox",
+                            "--force-device-scale-factor=1",
                             disable_extensions_except_args,
                             load_extension_args
                         ]
                     )
                 except Exception as e:
+                    self.last_error = str(e)
                     LOGGER.error('Error launching the browser: %s', e, exc_info=True)
                     return
             else:
@@ -119,19 +139,31 @@ class GameBrowser:
                     self.context = chromium.launch_persistent_context(
                         user_data_dir=utils.sub_folder(Folder.BROWSER_DATA),
                         headless=False,
-                        viewport={'width': self.width, 'height': self.height},
+                        viewport=(None if fullscreen else {'width': self.width, 'height': self.height}),
                         proxy=proxy_object,
                         ignore_default_args=["--enable-automation"],
-                        args=["--noerrdialogs", "--no-sandbox"]
+                        args=(["--kiosk"] if fullscreen else []) + ["--noerrdialogs", "--no-sandbox", "--force-device-scale-factor=1"]
                     )
                 except Exception as e:
+                    self.last_error = str(e)
                     LOGGER.error('Error launching the browser: %s', e, exc_info=True)
                     return
 
             try:
                 self.page = self.context.new_page()
+                self.setup_detail_toggle()
                 self.page.goto(url)
+                if fullscreen:
+                    try:
+                        size = self.page.evaluate(
+                            "() => [window.innerWidth, window.innerHeight]")
+                        if size and size[0] > 0 and size[1] > 0:
+                            self.width, self.height = int(size[0]), int(size[1])
+                            LOGGER.info('Fullscreen viewport synced: %dx%d', self.width, self.height)
+                    except Exception as _e:
+                        LOGGER.warning('Could not read fullscreen viewport size: %s', _e)
             except Exception as e:
+                self.last_error = str(e)
                 LOGGER.error('Error opening page. Check if certificate is installed. \n%s',e)
 
             # # Do not allow new page tab
@@ -153,6 +185,7 @@ class GameBrowser:
                         self.zoomlevel_check = self.page.evaluate("() => window.devicePixelRatio")
                         self._last_update_time = time.time()
                 except Exception as e:
+                    self.last_error = f"Page error: {e}"
                     LOGGER.warning("Page error %s. exiting.", e)
                     break
 
@@ -203,6 +236,10 @@ class GameBrowser:
         else:
             return False
 
+    def get_last_error(self) -> str:
+        """Return the last browser start/runtime error message, or None."""
+        return self.last_error
+
     def is_page_normal(self):
         """ return True if page is loaded """
         if self.page:
@@ -210,6 +247,35 @@ class GameBrowser:
                 return True
         else:
             return False
+
+    def refresh_hud_style(self):
+        """Queue a HUD style refresh. Thread-safe: called from the GUI thread on
+        settings save, while all Playwright calls must stay on BrowserThread."""
+        self._action_queue.put(self._action_refresh_hud)
+
+    def _action_refresh_hud(self):
+        """Re-apply current HUD style/theme on the browser thread."""
+        if not self.is_overlay_working():
+            return
+        try:
+            if self._last_guide:
+                line1, title, options = self._last_guide
+                self._action_overlay_update_guide(line1, title, options)
+            if self._last_botleft_text:
+                self._action_overlay_update_botleft(self._last_botleft_text)
+        except Exception as e:
+            LOGGER.warning('HUD style refresh failed: %s', e)
+
+    def _hud_conf(self):
+        """Return (style, theme, opacity, scale) from settings, with safe defaults."""
+        if self.st is None:
+            return ('card', 'jade', 0.62, 1.0)
+        return (
+            getattr(self.st, 'hud_style', 'card'),
+            getattr(self.st, 'hud_theme', 'jade'),
+            getattr(self.st, 'hud_opacity', 0.62),
+            getattr(self.st, 'hud_scale', 1.0),
+        )
 
     def is_overlay_working(self):
         """ return True if overlay is on and working"""
@@ -219,13 +285,22 @@ class GameBrowser:
             return False
         return True
 
+    def _wait_action(self, finish_event:threading.Event, desc:str):
+        """Wait for a queued action with a bounded timeout.
+        Returns True if the action completed, False on timeout (with a warning)."""
+        if finish_event.wait(ACTION_WAIT_TIMEOUT):
+            return True
+        LOGGER.warning("Action '%s' timed out after %.1fs (browser thread may be stalled)",
+                       desc, ACTION_WAIT_TIMEOUT)
+        return False
+
     def mouse_move(self, x:int, y:int, steps:int=5, blocking:bool=False):
         """ Queue action: mouse move to (x,y) on viewport
         if block, wait until action is done"""
         finish_event = threading.Event()
         self._action_queue.put(lambda: self._action_mouse_move(x, y, steps, finish_event))
         if blocking:
-            finish_event.wait()
+            self._wait_action(finish_event, 'mouse_move')
 
     def mouse_click(self, delay:float=80, blocking:bool=False):
         """ Queue action: mouse click at (x,y) on viewport
@@ -233,28 +308,28 @@ class GameBrowser:
         finish_event = threading.Event()
         self._action_queue.put(lambda: self._action_mouse_click(delay, finish_event))
         if blocking:
-            finish_event.wait()
+            self._wait_action(finish_event, 'mouse_click')
 
     def mouse_down(self, blocking:bool=False):
         """ Queue action: mouse down on page"""
         finish_event = threading.Event()
         self._action_queue.put(lambda: self._action_mouse_down(finish_event))
         if blocking:
-            finish_event.wait()
+            self._wait_action(finish_event, 'mouse_down')
 
     def mouse_up(self,blocking:bool=False):
         """ Queue action: mouse up on page"""
         finish_event = threading.Event()
         self._action_queue.put(lambda: self._action_mouse_up(finish_event))
         if blocking:
-            finish_event.wait()
+            self._wait_action(finish_event, 'mouse_up')
 
     def mouse_wheel(self, dx:float, dy:float, blocking:bool=False):
         """ Queue action for mouse wheel"""
         finish_event = threading.Event()
         self._action_queue.put(lambda: self._action_mouse_wheel(dx, dy, finish_event))
         if blocking:
-            finish_event.wait()
+            self._wait_action(finish_event, 'mouse_wheel')
 
     def auto_hu(self):
         """ Queue action: Autohu action"""
@@ -262,8 +337,11 @@ class GameBrowser:
 
     def start_overlay(self):
         """ Queue action: Start showing the overlay"""
-        self._last_botleft_text = None
-        self._last_guide = None
+        with self._overlay_lock:
+            self._last_botleft_text = None
+            self._last_guide = None
+            self._last_analysis = None
+            self._last_alert_text = None
         self._action_queue.put(self._action_start_overlay)
 
     def stop_overlay(self):
@@ -276,23 +354,93 @@ class GameBrowser:
             guide_str(str): AI guide str (recommendation action)
             option_subtitle(str): subtitle for options (display before option list)
             options(list): list of (str, float), indicating action/tile with its probability """
-        if self._last_guide == (guide_str, option_subtitle, options):  # skip if same guide
-            return
+        key = (guide_str, option_subtitle, list(options))
+        with self._overlay_lock:
+            if self._last_guide == key:  # skip if same guide
+                return
+            self._last_guide = key       # dedup in GUI thread; BrowserThread no longer writes
         self._action_queue.put(lambda: self._action_overlay_update_guide(guide_str, option_subtitle, options))
 
     def overlay_clear_guidance(self):
         """ Queue action: clear overlay text area"""
-        if self._last_guide is None:  # skip if already cleared
-            return
+        with self._overlay_lock:
+            if self._last_guide is None:  # skip if already cleared
+                return
+            self._last_guide = None
         self._action_queue.put(self._action_overlay_clear_guide)
+
+    def overlay_update_analysis(self, lines:list):
+        """Queue action: draw auxiliary learning/defense analysis panel."""
+        key = tuple(lines)
+        with self._overlay_lock:
+            if key == self._last_analysis:
+                return
+            self._last_analysis = key
+        self._action_queue.put(lambda: self._action_overlay_update_analysis(lines))
+
+    def _action_overlay_update_analysis(self, lines:list):
+        if not self.is_overlay_working():
+            return
+        style, theme, opacity, scale = self._hud_conf()
+        js = hud_style.js_draw_analysis(
+            self._canvas_id, self.width, self.height, lines,
+            style=style, theme=theme, opacity=max(0.3, min(0.8, opacity)), scale=scale)
+        self.page.evaluate(js)
+
+    def setup_detail_toggle(self):
+        """Expose a JS->Python binding for the corner detail button.
+        Called once after page is created, before overlay starts."""
+        try:
+            self.page.expose_binding("__mj_detail_toggle", lambda source: self._on_detail_toggle())
+        except Exception as e:
+            LOGGER.debug('detail toggle binding setup failed: %s', e)
+
+    def _on_detail_toggle(self):
+        """Called from JS click on browser thread; toggles detail panel visibility."""
+        try:
+            self._detail_expanded = not self._detail_expanded
+            vis = 'block' if self._detail_expanded else 'none'
+            self.page.evaluate(
+                f"(() => {{ const p = document.getElementById('{self._detail_panel_id}');"
+                f" if (p) p.style.display = '{vis}'; }})()")
+        except Exception as e:
+            LOGGER.debug('detail toggle failed: %s', e)
+
+    def overlay_update_warning_detail(self, lines:list):
+        """Queue action: update the detail浮层 text content."""
+        key = tuple(lines)
+        if key == getattr(self, '_last_detail_lines', None):
+            return
+        self._last_detail_lines = key
+        self._action_queue.put(lambda: self._action_update_warning_detail(lines))
+
+    def _action_update_warning_detail(self, lines:list):
+        if not self.is_overlay_working():
+            return
+        import json as _json
+        text = '\n'.join(lines)
+        self.page.evaluate(
+            f"(() => {{ const p = document.getElementById('{self._detail_panel_id}');"
+            f" if (p) p.textContent = {_json.dumps(text, ensure_ascii=False)}; }})()")
+
+    def overlay_update_alert(self, text:str):
+        """ Update the persistent top-center alert banner. Empty/None clears it.
+        Drawn every frame regardless of turn; deduped by text. """
+        with self._overlay_lock:
+            if text == self._last_alert_text:
+                return
+            self._last_alert_text = text
+        self._action_queue.put(lambda: self._action_overlay_update_alert(text))
 
     def overlay_update_botleft(self, text:str):
         """ update bot-left corner text area
         params:
             text(str): Text, can have linebreak '\n'. None to clear text
         """
-        if text == self._last_botleft_text:     # skip if same text
-            return
+        with self._overlay_lock:
+            if text == self._last_botleft_text:     # skip if same text
+                return
+            self._last_botleft_text = text
         self._action_queue.put(lambda: self._action_overlay_update_botleft(text))
 
 
@@ -317,30 +465,40 @@ class GameBrowser:
 
     def _action_mouse_move(self, x:int, y:int, steps:int, finish_event:threading.Event):
         """ move mouse to (x,y) with steps, and set finish_event when done"""
-        self.page.mouse.move(x=x, y=y, steps=steps)
-        finish_event.set()
+        try:
+            self.page.mouse.move(x=x, y=y, steps=steps)
+        finally:
+            finish_event.set()
 
     def _action_mouse_click(self, delay:float, finish_event:threading.Event):
         """ mouse click on page at (x,y)"""
         # self.page.mouse.click(x=x, y=y, delay=delay)
-        self.page.mouse.down()
-        time.sleep(delay/1000)
-        self.page.mouse.up()
-        finish_event.set()
+        try:
+            self.page.mouse.down()
+            time.sleep(delay/1000)
+            self.page.mouse.up()
+        finally:
+            finish_event.set()
 
     def _action_mouse_down(self, finish_event:threading.Event):
         """ mouse down on page"""
-        self.page.mouse.down()
-        finish_event.set()
+        try:
+            self.page.mouse.down()
+        finally:
+            finish_event.set()
 
     def _action_mouse_up(self, finish_event:threading.Event):
         """ mouse up on page"""
-        self.page.mouse.up()
-        finish_event.set()
+        try:
+            self.page.mouse.up()
+        finally:
+            finish_event.set()
 
     def _action_mouse_wheel(self, dx:float, dy:float, finish_event:threading.Event):
-        self.page.mouse.wheel(dx, dy)
-        finish_event.set()
+        try:
+            self.page.mouse.wheel(dx, dy)
+        finally:
+            finish_event.set()
 
     def _action_autohu(self):
         """ call autohu function in page"""
@@ -352,20 +510,44 @@ class GameBrowser:
         if self.is_overlay_working():   # skip if overlay already working
             return
         self._canvas_id = utils.random_str(8) # random 8-byte alpha-numeric string
+        self._detail_btn_id = utils.random_str(8)
+        self._detail_panel_id = utils.random_str(8)
         js_code = f"""(() => {{
             // Create a canvas element and add it to the document body
             const canvas = document.createElement('canvas');
             canvas.id = '{self._canvas_id}';
             canvas.width = {self.width}; // Width of the canvas
             canvas.height = {self.height}; // Height of the canvas
-            
+
             // Set styles to ensure the canvas is on top
             canvas.style.position = 'fixed'; // Use 'fixed' or 'absolute' positioning
             canvas.style.left = '0'; // Position at the top-left corner of the viewport
             canvas.style.top = '0';
             canvas.style.zIndex = '9999999'; // High z-index to ensure it is on top
             canvas.style.pointerEvents = 'none'; // Make the canvas click-through
-            document.body.appendChild(canvas);            
+            document.body.appendChild(canvas);
+
+            // 角落"详情"小按钮（极小 DOM，响应点击；其余画布保持穿透）
+            const btn = document.createElement('button');
+            btn.id = '{self._detail_btn_id}';
+            btn.textContent = 'ⓘ';
+            btn.title = '展开/收起预警详情';
+            btn.style.cssText = 'position:fixed;left:8px;top:8px;z-index:10000000;'
+              + 'width:22px;height:22px;padding:0;margin:0;border:1px solid rgba(255,255,255,.35);'
+              + 'border-radius:50%;background:rgba(16,22,26,.7);color:#D7DEE2;'
+              + 'font-size:13px;line-height:20px;cursor:pointer;';
+            btn.onclick = () => {{ window.__mj_detail_toggle && window.__mj_detail_toggle(); }};
+            document.body.appendChild(btn);
+
+            // 详情浮层（默认隐藏）
+            const panel = document.createElement('div');
+            panel.id = '{self._detail_panel_id}';
+            panel.style.cssText = 'position:fixed;left:8px;top:36px;z-index:10000000;'
+              + 'max-width:360px;max-height:60vh;overflow:auto;padding:10px 12px;'
+              + 'background:rgba(12,18,22,.92);color:#E6EDEF;border:1px solid rgba(255,255,255,.18);'
+              + 'border-radius:10px;font:12px/1.5 "Microsoft YaHei",sans-serif;'
+              + 'white-space:pre-wrap;display:none;pointer-events:auto;';
+            document.body.appendChild(panel);
             }})()"""
         self.page.evaluate(js_code)
 
@@ -376,14 +558,22 @@ class GameBrowser:
             return
         js_code = f"""(() => {{
             const canvas = document.getElementById('{self._canvas_id}');
-            if (canvas) {{
-                canvas.remove();
-            }}
+            if (canvas) {{ canvas.remove(); }}
+            const btn = document.getElementById('{self._detail_btn_id}');
+            if (btn) {{ btn.remove(); }}
+            const panel = document.getElementById('{self._detail_panel_id}');
+            if (panel) {{ panel.remove(); }}
             }})()"""
         self.page.evaluate(js_code)
         self._canvas_id = None
-        self._botleft_text = None
-        self._last_guide = None
+        self._detail_btn_id = None
+        self._detail_panel_id = None
+        self._detail_expanded = False
+        with self._overlay_lock:
+            self._last_botleft_text = None
+            self._last_guide = None
+            self._last_analysis = None
+            self._last_alert_text = None
 
     def _overlay_text_params(self):
         font_size = int(self.height/45)  # e.g., 22
@@ -397,133 +587,66 @@ class GameBrowser:
     def _action_overlay_update_guide(self, line1: str, option_title: str, options: list[tuple[str, float]]):
         if not self.is_overlay_working():
             return
-
-        font_size, line_space, min_box_width, initial_box_height, box_top, box_left = self._overlay_text_params()
-        if options:
-            options_data = [[text, f"{perc*100:4.0f}%"] for text, perc in options]
-        else:
-            options_data = []
-
-        js_code = f"""
-        (() => {{
-            const canvas = document.getElementById('{self._canvas_id}');
-            if (!canvas || !canvas.getContext) {{
-                return;
-            }}
-            const ctx = canvas.getContext('2d');
-
-            // Measure the first line of text to determine box width
-            ctx.font = "{font_size * 2}px Arial";
-            const firstLineMetrics = ctx.measureText("{line1}");
-            let box_width = Math.max(firstLineMetrics.width + {font_size}*2, {min_box_width}); // set minimal width
-            let box_height = {initial_box_height}; // Pre-defined box height based on number of lines
-            
-            // Clear the drawing area
-            ctx.clearRect({box_left}, {box_top}, {self.width}-{box_left}, {initial_box_height});            
-            // Draw the semi-transparent background box
-            ctx.clearRect({box_left}, {box_top}, box_width, box_height);
-            ctx.fillStyle = "rgba(0, 0, 0, 0.5)";
-            ctx.fillRect({box_left}, {box_top}, box_width, box_height);
-
-            // Reset font to draw the first line
-            ctx.fillStyle = "#FFFFFF";
-            ctx.textBaseline = "top";
-            ctx.fillText("{line1}", {box_left} + {font_size}, {box_top} + {line_space} * 2);
-
-            // Adjust y-position for the subtitle and option lines
-            let yPos = {box_top} + {font_size * 2} + {line_space} * 4; // Position after the first line
-            ctx.font = "{font_size}px Arial"; // Font size for options subtitle and lines
-            
-            // Draw options subtitle
-            ctx.fillText("{option_title}", {box_left} + {font_size}*2, yPos);
-            yPos += {font_size} + {line_space}; // Adjust yPos for option lines
-
-            // Draw each option line
-            const options = {options_data};
-            options.forEach(option => {{
-                const [text, perc] = option;
-                ctx.fillText(text, {box_left} + {font_size}*2, yPos); // Draw option text
-                // Calculate right-aligned percentage position and draw
-                const percWidth = ctx.measureText(perc).width;
-                ctx.fillText(perc, {box_left} + {font_size}*11, yPos);
-                yPos += {font_size} + {line_space}; // Adjust yPos for the next line
-            }});
-        }})();"""
+        style, theme, opacity, scale = self._hud_conf()
+        # remember last options count so clear() erases the exact region
+        self._last_option_count = len(options)
+        js_code = hud_style.js_draw_guide(
+            self._canvas_id, self.width, self.height, line1, option_title, options,
+            style=style, theme=theme, opacity=opacity, scale=scale)
         self.page.evaluate(js_code)
-        self._last_guide = (line1, option_title, options)
+        # _last_guide is updated in the GUI thread (overlay_update_guidance)
+        # under _overlay_lock; do not write it here to avoid a data race.
 
     def _action_overlay_clear_guide(self):
         """ delete text and the background box"""
         if self.is_overlay_working() is False:
             return
-        font_size, line_space, min_box_width, initial_box_height, box_top, box_left = self._overlay_text_params()
+        style, theme, opacity, scale = self._hud_conf()
+        js_code = hud_style.js_clear_guide(
+            self._canvas_id, self.width, self.height, style=style, scale=scale,
+            num_options=getattr(self, '_last_option_count', 4))
+        self.page.evaluate(js_code)
+        # _last_guide is cleared in the GUI thread (overlay_clear_guidance).
 
+    def _action_overlay_update_alert(self, text:str=None):
+        """ Draw/clear a persistent, prominent banner at the top-center of the canvas. """
+        if self.is_overlay_working() is False:
+            return
+
+        font_size = int(self.height/30)          # large, easy to notice
+        js_text = (text or '').replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n')
         js_code = f"""(() => {{
             const canvas = document.getElementById('{self._canvas_id}');
-            if (!canvas || !canvas.getContext) {{
-                return;
-            }}
+            if (!canvas || !canvas.getContext) {{ return; }}
             const ctx = canvas.getContext('2d');
-
-            // Clear the drawing area
-            ctx.clearRect({box_left}, {box_top}, {self.width}-{box_left}, {initial_box_height});
-        }});"""
+            // banner region: top-center, ~46% width, ~9% height
+            const bw = canvas.width * 0.46;
+            const bh = canvas.height * 0.09;
+            const bx = (canvas.width - bw) / 2;
+            const by = canvas.height * 0.02;
+            ctx.clearRect(bx, by, bw, bh);
+            const text = "{js_text}";
+            if (!text) {{ return; }}
+            ctx.fillStyle = "rgba(180, 0, 0, 0.75)";
+            ctx.fillRect(bx, by, bw, bh);
+            ctx.fillStyle = "#FFFF00";
+            ctx.textBaseline = "middle";
+            ctx.textAlign = "center";
+            ctx.font = "bold {font_size}px Arial";
+            ctx.fillText(text, bx + bw/2, by + bh/2);
+            ctx.textAlign = "left";
+        }})()"""
         self.page.evaluate(js_code)
-        self._last_guide = None
 
     def _action_overlay_update_botleft(self, text:str=None):
         if self.is_overlay_working() is False:
             return
-
-        font_size = int(self.height/48)
-        box_top = 0.885
-        box_left = 0
-        box_width = 0.115
-        box_height = 1- box_top
-
-        # Escape JavaScript special characters and convert newlines
-        js_text = text.replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n') if text else ''
-
-        js_code = f"""(() => {{
-            // find canvas context
-            const canvas = document.getElementById('{self._canvas_id}');
-            if (!canvas || !canvas.getContext) {{
-                return;
-            }}
-            const ctx = canvas.getContext('2d');  
-            
-            // clear box          
-            const box_left = canvas.width * {box_left};
-            const box_top = canvas.height * {box_top};
-            const box_width = canvas.width * {box_width};
-            const box_height = canvas.height * {box_height};
-            ctx.clearRect(box_left, box_top, box_width, box_height);
-            
-            // transparent box background
-            ctx.fillStyle = "rgba(0, 0, 0, 0.2)";
-            ctx.fillRect(box_left, box_top, box_width, box_height);            
-            
-            // draw text
-            const text = "{js_text}"
-            if (!text) {{
-                return; // Skip drawing if text is empty
-            }}
-            
-            ctx.fillStyle = "#FFFFFF";
-            ctx.textBaseline = "top"
-            ctx.font = "{font_size}px Arial";
-            
-            // Split text into lines and draw each line
-            const lines = text.split('\\n');
-            const textX = {font_size} * 0.25
-            let startY = canvas.height * {box_top} + {font_size}*0.5;
-            const lineHeight = {font_size} * 1.2; // Adjust line height as needed
-            lines.forEach((line, index) => {{
-                ctx.fillText(line, canvas.width * {box_left} + textX, startY + (lineHeight * index));
-            }});            
-        }})()"""
+        style, theme, opacity, scale = self._hud_conf()
+        js_code = hud_style.js_draw_botleft(
+            self._canvas_id, self.width, self.height, text or '', theme=theme,
+            opacity=max(0.15, min(0.5, opacity * 0.45)))
         self.page.evaluate(js_code)
-        self._last_botleft_text = text
+        # _last_botleft_text is updated in the GUI thread (overlay_update_botleft).
 
     def _overlay_update_indicators(self, bars:list):
         """ Update the indicators on overlay """

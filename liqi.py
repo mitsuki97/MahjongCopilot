@@ -32,6 +32,8 @@ class LiqiMethod:
     fetchAccountActivityData    = '.lq.Lobby.fetchAccountActivityData'
     fetchServerTime             = '.lq.Lobby.fetchServerTime'
     oauth2Login                 = '.lq.Lobby.oauth2Login'
+    login                       = '.lq.Lobby.login'          # web client uses account/password login
+    loginSuccess                = '.lq.Lobby.loginSuccess'
     checkNetworkDelay           = '.lq.FastTest.checkNetworkDelay'
     syncGame                    = '.lq.FastTest.syncGame'
     finishSyncGame              = '.lq.FastTest.finishSyncGame'
@@ -107,8 +109,13 @@ class LiqiProto:
             # [{'id': 1, 'type': 'string', 'data': b'.lq.ActionPrototype'},
             # {'id': 2, 'type': 'string','data': b'protobuf_bytes'}]
 
-            _, lq, message_name = method_name.split('.')
-            liqi_pb2_notify = getattr(pb, message_name)
+            # Newer clients may emit notify types absent from the bundled proto.
+            # Skip them silently instead of raising on getattr.
+            try:
+                _, lq, message_name = method_name.split('.')
+                liqi_pb2_notify = getattr(pb, message_name)
+            except (ValueError, AttributeError):
+                return None
             proto_obj = liqi_pb2_notify.FromString(msg_block[1]['data'])
             dict_obj = MessageToDict(proto_obj, including_default_value_fields=True)
             if 'data' in dict_obj:
@@ -129,19 +136,30 @@ class LiqiProto:
                 assert(msg_id < 1 << 16)
                 assert(len(msg_block) == 2)
                 # assert(msg_id not in self.res_type)
-                method_name = msg_block[0]['data'].decode()                
-                _, lq, service, rpc = method_name.split('.')
-                proto_domain = self.jsonProto['nested'][lq]['nested'][service]['methods'][rpc]
-                liqi_pb2_req = getattr(pb, proto_domain['requestType'])
+                method_name = msg_block[0]['data'].decode()
+                # Unknown RPC from a newer client: not in bundled proto -> skip.
+                # Record a sentinel so its paired RES is skipped without raising.
+                try:
+                    _, lq, service, rpc = method_name.split('.')
+                    proto_domain = self.jsonProto['nested'][lq]['nested'][service]['methods'][rpc]
+                    liqi_pb2_req = getattr(pb, proto_domain['requestType'])
+                    liqi_pb2_res = getattr(pb, proto_domain['responseType'])
+                except (ValueError, KeyError, AttributeError):
+                    self.res_type[msg_id] = (None, None)
+                    return None
                 proto_obj = liqi_pb2_req.FromString(msg_block[1]['data'])
                 dict_obj = MessageToDict(proto_obj, including_default_value_fields=True)
-                self.res_type[msg_id] = (method_name, getattr(
-                    pb, proto_domain['responseType']))
+                self.res_type[msg_id] = (method_name, liqi_pb2_res)
                 self.msg_id = msg_id
             elif msg_type == MsgType.RES:
                 assert(len(msg_block[0]['data']) == 0)
-                assert(msg_id in self.res_type)
+                if msg_id not in self.res_type:
+                    # Response to a request we skipped or never saw; ignore.
+                    return None
                 method_name, liqi_pb2_res = self.res_type.pop(msg_id)
+                if method_name is None:
+                    # Paired RES for an unknown-RPC REQ; skip silently.
+                    return None
                 proto_obj = liqi_pb2_res.FromString(msg_block[1]['data'])
                 dict_obj = MessageToDict(proto_obj, including_default_value_fields=True)
             else:

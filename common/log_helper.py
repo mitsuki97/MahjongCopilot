@@ -1,6 +1,7 @@
 """ Logging helper functions """
 import datetime
 import logging
+import logging.handlers
 import queue
 from .utils import Folder, sub_file
 
@@ -35,7 +36,9 @@ class LogHelper:
         if file:
             file_name = file_prefix + '_' + dt_string() + '.log'
             LogHelper.log_file_name = sub_file(Folder.LOG, file_name)
-            file_handler = logging.FileHandler(LogHelper.log_file_name, encoding='utf-8')
+            file_handler = logging.handlers.RotatingFileHandler(
+                LogHelper.log_file_name, encoding='utf-8',
+                maxBytes=10*1024*1024, backupCount=5)
             file_handler.setLevel(logging.DEBUG)
             file_handler.setFormatter(formatter)
             logger.addHandler(file_handler)

@@ -1,0 +1,319 @@
+"""规则驱动预警引擎（辅助学习/防御）。
+
+基于公开信息（牌河、副露、立直、宝牌、巡目、点数）推断对手意图，
+输出可解释的预警。**不作弊**：绝不读取对手手牌。
+
+设计：
+- BoardView: 局面快照 dataclass，由 bot_manager 从 KyokuState 组装
+- Warning: 单条预警（概要 + 触发原因 + 相关高危牌 + 详情行）
+- WarningEngine: 规则注册 + 评估，按严重度排序
+- infer_opponent(): 候选役种 + 启发式置信度 + 高危牌（"最可能胡什么"）
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from collections import Counter
+
+from common.mj_helper import normalize_mjai_tile
+
+SEAT_NAMES = ['东', '南', '西', '北']
+HONORS = ('E', 'S', 'W', 'N', 'P', 'F', 'C')
+LEVEL_ORDER = {'danger': 0, 'warn': 1, 'info': 2}
+LEVEL_ICON = {'danger': '🚨', 'warn': '⚠️', 'info': 'ℹ️'}
+
+
+# ---------------------------------------------------------------------------
+# 数据结构
+# ---------------------------------------------------------------------------
+@dataclass
+class BoardView:
+    """局面快照。所有字段都是公开信息，不含对手手牌。"""
+    seat: int                                   # 我的座位 0-3
+    turn: int                                   # 巡目（约）
+    discards: list[list[str]]                   # 每家牌河时序（normalize 后）
+    melds: list[list[dict]]                     # 每家副露 [{'type','tiles','called'}]
+    reach: list[bool]                           # 立直旗标
+    dora_indicators: list[str]                  # 宝牌指示牌
+    scores: list[int]                           # 点数
+    my_hand34: list[int] = field(default_factory=list)
+    my_shanten: int = 8
+    my_ukeire: int = 0
+    furiten: bool = False
+
+    def all_visible_tiles(self, player: int) -> list[str]:
+        """某对手的牌河 + 副露牌（公开信息）。"""
+        out = list(self.discards[player])
+        for m in self.melds[player]:
+            out.extend(m.get('tiles', []))
+        return [normalize_mjai_tile(t) for t in out if t and t != '?']
+
+
+@dataclass
+class Warning:
+    rule_id: str
+    level: str                                  # danger / warn / info
+    seat: int | None                            # 相关对手座位（None=场况）
+    title: str                                  # HUD 概要（一句话）
+    reason: str                                 # 桌面详情：触发原因
+    tiles: list[str] = field(default_factory=list)  # 相关高危牌
+    guesses: list[dict] = field(default_factory=list)  # 候选役种 [{'yaku','confidence','tiles'}]
+
+    def detail_lines(self) -> list[str]:
+        """桌面详情区用的多行文本。"""
+        lines = [f"{LEVEL_ICON.get(self.level, '')} {self.title}", f"   原因: {self.reason}"]
+        if self.tiles:
+            lines.append("   高危牌: " + ' '.join(self.tiles[:12]))
+        if self.guesses:
+            for g in self.guesses:
+                lines.append(f"   └ {g['yaku']} {g['confidence']:.0%}"
+                             + (f" ({','.join(g.get('tiles', [])[:6])})" if g.get('tiles') else ''))
+        return lines
+
+
+# ---------------------------------------------------------------------------
+# 候选役种推断（"最可能胡什么"）
+# ---------------------------------------------------------------------------
+def infer_opponent(board: BoardView, seat: int) -> list[dict]:
+    """推断某对手最可能的役种，返回按置信度排序的候选列表。
+
+    纯启发式：花色集中度、役牌副露、字牌分布、对子、宝牌、副露数。
+    每项都是 0~1 的置信度，不是概率保证。
+    """
+    tiles = board.all_visible_tiles(seat)
+    melds = board.melds[seat]
+    n = len(tiles)
+    if n < 3:
+        return []
+    guesses: list[dict] = []
+
+    # 1) 花色集中 -> 清一色 / 混一色
+    suits = Counter(t[-1] for t in tiles if t[-1] in 'mps')
+    honors = [t for t in tiles if t in HONORS]
+    if suits:
+        suit, cnt = suits.most_common(1)[0]
+        ratio = cnt / n
+        if ratio >= 0.60:
+            is_mixed = bool(honors)
+            guesses.append({
+                'yaku': '混一色' if is_mixed else '清一色',
+                'confidence': min(0.95, (ratio - 0.5) * 2 + 0.15
+                                  + 0.1 * len(melds)),
+                'tiles': [f"{i}{suit}" for i in range(1, 10)],
+            })
+
+    # 2) 役牌副露（碰中/发/白 或 场风/自风）——这里用字牌碰近似
+    yakuhai_honors = ('P', 'F', 'C', 'E', 'S', 'W', 'N')
+    pon_honors = [m['called'] for m in melds
+                  if m.get('type') in ('pon', 'kakan', 'ankan')
+                  and m.get('called') in yakuhai_honors]
+    if pon_honors:
+        guesses.append({
+            'yaku': '役牌',
+            'confidence': min(0.85, 0.45 + 0.15 * len(pon_honors)),
+            'tiles': pon_honors,
+        })
+
+    # 3) 字牌种类多且无顺子副露 -> 国士
+    honor_kinds = set(honors)
+    has_run_meld = any(m.get('type') == 'chi' for m in melds)
+    if len(honor_kinds) >= 6 and not has_run_meld and len(melds) == 0:
+        guesses.append({
+            'yaku': '国士无双',
+            'confidence': min(0.8, 0.2 + 0.1 * len(honor_kinds)),
+            'tiles': sorted(honor_kinds),
+        })
+
+    # 4) 对子多且无副露 -> 七对子
+    pairs = sum(1 for c in Counter(tiles).values() if c >= 2)
+    if pairs >= 5 and not melds:
+        guesses.append({
+            'yaku': '七对子',
+            'confidence': min(0.75, 0.2 + 0.1 * pairs),
+            'tiles': [t for t, c in Counter(tiles).items() if c >= 2],
+        })
+
+    # 5) 宝牌路线：副露/牌河含宝牌指示的下一张
+    dora_next = _dora_next_tiles(board.dora_indicators)
+    dora_seen = [t for t in tiles if normalize_mjai_tile(t) in dora_next]
+    if len(dora_seen) >= 2:
+        guesses.append({
+            'yaku': '宝牌路线（高打点）',
+            'confidence': min(0.7, 0.3 + 0.12 * len(dora_seen)),
+            'tiles': dora_next,
+        })
+
+    guesses.sort(key=lambda g: -g['confidence'])
+    return guesses[:3]
+
+
+def _dora_next_tiles(indicators: list[str]) -> set[str]:
+    """宝牌指示牌 -> 实际宝牌集合（简化数牌进位，字牌按 E->S->W->N->P->F->C->E）。"""
+    out = set()
+    honor_order = ['E', 'S', 'W', 'N', 'P', 'F', 'C']
+    for d in indicators:
+        d = normalize_mjai_tile(d)
+        if len(d) == 2 and d[0].isdigit() and d[1] in 'mps':
+            num = int(d[0])
+            nxt = 1 if num == 9 else num + 1
+            out.add(f"{nxt}{d[1]}")
+        elif d in honor_order:
+            out.add(honor_order[(honor_order.index(d) + 1) % len(honor_order)])
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 防御规则 R1-R8
+# ---------------------------------------------------------------------------
+def _melds_left(melds: list[dict]) -> int:
+    """对手还剩几张暗手牌（13 - 3*副露数，副露后手牌减少）。"""
+    return max(0, 13 - 3 * len(melds))
+
+
+def rule_melds_low_tiles(board: BoardView) -> Warning | None:
+    """R1: 副露多 -> 手牌剩很少 -> 极可能已听牌。"""
+    for p in range(4):
+        if p == board.seat:
+            continue
+        melds = board.melds[p]
+        if len(melds) >= 2:
+            left = _melds_left(melds)
+            guesses = infer_opponent(board, p)
+            gtxt = guesses[0]['yaku'] if guesses else '不明役种'
+            return Warning(
+                'R1_melds_low_tiles', 'danger', p,
+                f"{SEAT_NAMES[p]}家副露{len(melds)}次仅余{left}张，疑似已听牌（{gtxt}）",
+                f"副露{len(melds)}次 → 暗手约{left}张；推断役种: {gtxt}",
+                tiles=(guesses[0].get('tiles', []) if guesses else []),
+                guesses=guesses,
+            )
+    return None
+
+
+def rule_suit_warning(board: BoardView) -> Warning | None:
+    """R2: 清一色/混一色倾向。"""
+    for p in range(4):
+        if p == board.seat:
+            continue
+        guesses = infer_opponent(board, p)
+        for g in guesses:
+            if g['yaku'] in ('清一色', '混一色'):
+                return Warning(
+                    'R2_chinitsu', 'warn', p,
+                    f"{SEAT_NAMES[p]}家疑似{g['yaku']}（{g['confidence']:.0%}）",
+                    f"牌河+副露花色高度集中；高危牌: {' '.join(g.get('tiles', [])[:9])}",
+                    tiles=g.get('tiles', []), guesses=[g],
+                )
+    return None
+
+
+def rule_yakuhai_pon(board: BoardView) -> Warning | None:
+    """R3: 役牌碰。"""
+    for p in range(4):
+        if p == board.seat:
+            continue
+        for m in board.melds[p]:
+            if m.get('type') in ('pon', 'kakan', 'ankan') and m.get('called') in HONORS:
+                return Warning(
+                    'R3_yakuhai_pon', 'warn', p,
+                    f"{SEAT_NAMES[p]}家碰了{m['called']}（役牌），有役",
+                    f"副露含役牌 {m['called']}；该家已确定有役，打牌注意",
+                    tiles=[m['called']],
+                )
+    return None
+
+
+def rule_kokushi(board: BoardView) -> Warning | None:
+    """R4: 疑似国士。"""
+    for p in range(4):
+        if p == board.seat:
+            continue
+        guesses = infer_opponent(board, p)
+        for g in guesses:
+            if g['yaku'] == '国士无双':
+                return Warning('R4_kokushi', 'warn', p,
+                               f"{SEAT_NAMES[p]}家疑似国士无双",
+                               "字牌种类多、无顺子副露", tiles=g.get('tiles', []), guesses=[g])
+    return None
+
+
+def rule_chiitoi(board: BoardView) -> Warning | None:
+    """R5: 疑似七对子。"""
+    for p in range(4):
+        if p == board.seat:
+            continue
+        guesses = infer_opponent(board, p)
+        for g in guesses:
+            if g['yaku'] == '七对子':
+                return Warning('R5_chiitoi', 'warn', p,
+                               f"{SEAT_NAMES[p]}家疑似七对子",
+                               "牌河对子多、无副露", tiles=g.get('tiles', []), guesses=[g])
+    return None
+
+
+def rule_dora_heavy(board: BoardView) -> Warning | None:
+    """R6: 宝牌路线高打点。"""
+    for p in range(4):
+        if p == board.seat:
+            continue
+        guesses = infer_opponent(board, p)
+        for g in guesses:
+            if g['yaku'].startswith('宝牌'):
+                return Warning('R6_dora_heavy', 'warn', p,
+                               f"{SEAT_NAMES[p]}家可能走宝牌路线（高打点）",
+                               "牌河/副露中宝牌多", tiles=g.get('tiles', []), guesses=[g])
+    return None
+
+
+def rule_multi_reach(board: BoardView) -> Warning | None:
+    """R7: 多家立直。"""
+    n = sum(1 for p in range(4) if p != board.seat and board.reach[p])
+    if n >= 2:
+        return Warning('R7_multi_reach', 'danger', None,
+                       f"{n}家立直，优先现物/筋避铳",
+                       f"已有{n}家立直，放铳风险高", tiles=[])
+    return None
+
+
+def rule_late_reach(board: BoardView) -> Warning | None:
+    """R8: 晚立直（10巡后）。"""
+    for p in range(4):
+        if p == board.seat or not board.reach[p]:
+            continue
+        if board.turn >= 10:
+            return Warning('R8_late_reach', 'warn', p,
+                           f"{SEAT_NAMES[p]}家晚立直，可能大牌，谨慎",
+                           f"第{board.turn}巡才立直，多为准备大牌或愚形")
+    return None
+
+
+RULES = [
+    rule_melds_low_tiles, rule_multi_reach, rule_suit_warning, rule_yakuhai_pon,
+    rule_kokushi, rule_chiitoi, rule_dora_heavy, rule_late_reach,
+]
+
+
+class WarningEngine:
+    """规则引擎：评估 BoardView，返回按严重度排序的预警列表。"""
+
+    def __init__(self, enabled: bool = True):
+        self.enabled = enabled
+
+    def evaluate(self, board: BoardView) -> list[Warning]:
+        if not self.enabled:
+            return []
+        warnings = []
+        for rule in RULES:
+            try:
+                w = rule(board)
+                if w:
+                    warnings.append(w)
+            except Exception:
+                # 单条规则失败不影响其他规则
+                continue
+        warnings.sort(key=lambda w: (LEVEL_ORDER.get(w.level, 9), w.seat or 0))
+        return warnings
+
+    @staticmethod
+    def to_hud_lines(warnings: list[Warning], max_lines: int = 4) -> list[str]:
+        """HUD 概要：每条一句话。"""
+        return [f"{LEVEL_ICON.get(w.level, '')} {w.title}" for w in warnings[:max_lines]]

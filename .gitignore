@@ -28,3 +28,15 @@ MahjongCopilot.spec
 libriichi3p/*.pyd
 libriichi3p/*.so
 chrome_ext/
+
+# Agent teams / preview & test artifacts / eval outputs
+.agent-teams/
+analysis_preview.html
+analysis_preview.png
+hud_render_test.html
+hud_render_test.png
+hud_style_preview.html
+hud_style_preview.png
+.env-setup-verification.txt
+model_comparison_report.json
+warning_detail_ui.png

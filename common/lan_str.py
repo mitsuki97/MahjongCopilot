@@ -39,6 +39,8 @@ class LanStr:
     SETTINGS_TIPS = "A restart is needed to apply MITM related settings"
     AUTO_LAUNCH_BROWSER = "Auto Launch Browser"
     MITM_PORT = "MITM Server Port"
+    ENABLE_MITM = "Enable MITM (otherwise use MahjongVision)"
+    VISION_ROOT = "MahjongVision Folder"
     UPSTREAM_PROXY = "Upstream Proxy"
     CLIENT_SIZE = "Client Size"
     MAJSOUL_URL = "Majsoul URL"
@@ -57,6 +59,7 @@ class LanStr:
     MJAPI_MODEL_SELECT = "MJAPI Model Select"
     LOGIN_TO_REFRESH = "Log in to refresh"
     MITM_PORT_ERROR_PROMPT = "Invalid MITM Port (must between 1000~65535)"
+    INVALID_INPUT_PROMPT = "Invalid number in settings. Please check client size, port and numeric fields."
     # autoplay
     AUTO_PLAY_SETTINGS = "Autoplay Settings"
     AUTO_IDLE_MOVE = "Idle Mouse Move"
@@ -67,6 +70,26 @@ class LanStr:
     GAME_LEVELS = ["Bronze", "Silver", "Gold", "Jade", "Throne"]
     GAME_MODES = ["4-P East","4-P South","3-P East","3-P South"]
     MOUSE_RANDOM_MOVE = "Randomize Move"
+    # HUD appearance
+    HUD_SETTINGS = "HUD Appearance"
+    HUD_STYLE = "HUD Style"
+    HUD_THEME = "HUD Theme"
+    HUD_OPACITY = "HUD Opacity"
+    HUD_SCALE = "HUD Size"
+    FULLSCREEN_BROWSER = "Fullscreen Browser"
+    HUD_STYLE_OPTIONS = ["Card (top-right)", "Side bar (left)", "Pill (bottom)"]
+    HUD_THEME_OPTIONS = ["Jade green", "Azure blue", "Sakura pink", "Gold", "Mono gray"]
+    HUD_RESTART_TIP = "HUD style/theme apply after restarting the browser"
+    # learning/defense analysis
+    LEARN_SETTINGS = "Learning & Defense HUD"
+    HUD_SHOW_SHANTEN_UKEIRE = "Show Shanten / Ukeire"
+    HUD_SHOW_DANGER = "Show Discard Danger"
+    HUD_SHOW_SUIT_WARNING = "Show Suit Warning (Honitsu/Chinitsu)"
+    HUD_SHOW_SCORE = "Show Score Estimate (rough)"
+    HUD_DATA_MODE = "Analysis Mode"
+    HUD_DATA_MODES = ["Realtime", "Replay only", "Off"]
+    ENABLE_REPLAY = "Save Game Logs for Replay"
+    ENABLE_WARNING_ENGINE = "Rule-based Warning (Defense)"
     
     # Status
     MAIN_THREAD  = "Main Thread"
@@ -172,6 +195,8 @@ class LanStrZHS(LanStr):
     CANCEL = "取消"
     SETTINGS_TIPS = "MITM 代理相关设置项重启后生效"
     MITM_PORT = "MITM 服务端口"
+    ENABLE_MITM = "启用 MITM（关闭则改用 MahjongVision 视觉识别）"
+    VISION_ROOT = "MahjongVision 目录"
     UPSTREAM_PROXY = "上游代理"
     CLIENT_SIZE = "客户端大小"
     MAJSOUL_URL = "雀魂网址"
@@ -191,6 +216,7 @@ class LanStrZHS(LanStr):
     LOGIN_TO_REFRESH = "登录后刷新"
     AUTO_LAUNCH_BROWSER = "自动启动浏览器"
     MITM_PORT_ERROR_PROMPT = "错误的 MITM 服务端口(必须是1000~65535)"
+    INVALID_INPUT_PROMPT = "设置中有非法数字，请检查客户端大小、端口及数值项。"
     # autoplay
     AUTO_PLAY_SETTINGS = "自动打牌设置"
     AUTO_IDLE_MOVE = "鼠标空闲移动"
@@ -202,6 +228,26 @@ class LanStrZHS(LanStr):
     GAME_LEVELS = ["铜之间", "银之间", "金之间", "玉之间", "王座之间"]
     GAME_MODES = ["四人东","四人南","三人东","三人南"]
     MOUSE_RANDOM_MOVE = "鼠标移动随机化"
+    # HUD 外观
+    HUD_SETTINGS = "HUD 外观"
+    HUD_STYLE = "HUD 样式"
+    HUD_THEME = "HUD 主题"
+    HUD_OPACITY = "HUD 不透明度"
+    HUD_SCALE = "HUD 大小"
+    FULLSCREEN_BROWSER = "浏览器全屏"
+    HUD_STYLE_OPTIONS = ["悬浮玻璃卡 (右上)", "侧翼玻璃栏 (左侧)", "底部胶囊 (极简)"]
+    HUD_THEME_OPTIONS = ["翡翠绿", "天青蓝", "樱花粉", "暗金", "素灰"]
+    HUD_RESTART_TIP = "HUD 样式/主题在重启浏览器后生效"
+    # 学习/防御分析
+    LEARN_SETTINGS = "学习与防御 HUD"
+    HUD_SHOW_SHANTEN_UKEIRE = "显示向听/进张"
+    HUD_SHOW_DANGER = "显示舍牌危险度"
+    HUD_SHOW_SUIT_WARNING = "显示花色预警(清一色/混一色)"
+    HUD_SHOW_SCORE = "显示得点估计(粗略)"
+    HUD_DATA_MODE = "分析模式"
+    HUD_DATA_MODES = ["实时", "仅复盘", "关闭"]
+    ENABLE_REPLAY = "保存牌谱供复盘"
+    ENABLE_WARNING_ENGINE = "规则预警(防御)"
     
     # Status
     MAIN_THREAD  = "主程序"

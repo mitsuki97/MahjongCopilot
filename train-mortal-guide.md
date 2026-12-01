@@ -209,9 +209,9 @@ cp config.example.toml config.toml
 version = 4                       # 必须 4！否则 obs_shape 对不上你的项目
 online = false                    # 第一阶段：离线训练
 
-state_file = '/home/you/Mortal/mortal/mortal.pth'        # 断点续训
-best_state_file = '/home/you/Mortal/mortal/best.pth'     # 最优权重（评测决定）
-tensorboard_dir = '/home/you/Mortal/tensorboard'
+state_file = '/home/administrator/Mortal/mortal/mortal.pth'        # 断点续训
+best_state_file = '/home/administrator/Mortal/mortal/best.pth'     # 最优权重（评测决定）
+tensorboard_dir = '/home/administrator/Mortal/tensorboard'
 
 device = 'cuda:0'
 enable_cudnn_benchmark = false
@@ -227,7 +227,7 @@ submit_every = 0
 
 [train_play.default]
 games = 400                       # offline 阶段不用，占位
-log_dir = '/home/you/Mortal/train_play'
+log_dir = '/home/administrator/Mortal/train_play'
 boltzmann_epsilon = 0.005
 boltzmann_temp = 0.05
 top_p = 1.0
@@ -235,7 +235,7 @@ repeats = 1
 
 [test_play]
 games = 1200                      # 评测局数；显存/时间紧可降到 400
-log_dir = '/home/you/Mortal/test_play'
+log_dir = '/home/administrator/Mortal/test_play'
 
 [dataset]
 globs = ['/data/mortalgames/**/*.json.gz']   # 第 2 步准备好的牌谱
@@ -281,12 +281,12 @@ max_steps = 0
 [baseline.train]
 device = 'cuda:0'
 enable_compile = false
-state_file = '/home/you/Mortal/mortal/baseline.pth'
+state_file = '/home/administrator/Mortal/mortal/baseline.pth'
 
 [baseline.test]
 device = 'cuda:0'
 enable_compile = false
-state_file = '/home/you/Mortal/mortal/baseline.pth'
+state_file = '/home/administrator/Mortal/mortal/baseline.pth'
 
 [online]
 history_window = 50
@@ -297,8 +297,8 @@ host = '127.0.0.1'
 port = 5000
 
 [online.server]
-buffer_dir = '/home/you/Mortal/buffer'
-draw_dir = '/home/you/Mortal/draw'
+buffer_dir = '/home/administrator/Mortal/buffer'
+draw_dir = '/home/administrator/Mortal/draw'
 sample_reuse_rate = 0
 sample_reuse_threshold = 0
 capacity = 1600
@@ -308,12 +308,12 @@ force_sequential = false
 seed_key = -1
 games_per_iter = 2000
 iters = 500
-log_dir = '/home/you/Mortal/1v3'
+log_dir = '/home/administrator/Mortal/1v3'
 
 [1v3.challenger]
 device = 'cuda:0'
 name = 'mortal'
-state_file = '/home/you/Mortal/mortal/mortal.pth'
+state_file = '/home/administrator/Mortal/mortal/mortal.pth'
 stochastic_latent = false
 enable_compile = false
 enable_amp = true
@@ -322,7 +322,7 @@ enable_rule_based_agari_guard = true
 [1v3.champion]
 device = 'cuda:0'
 name = 'baseline'
-state_file = '/home/you/Mortal/mortal/baseline.pth'
+state_file = '/home/administrator/Mortal/mortal/baseline.pth'
 stochastic_latent = false
 enable_compile = false
 enable_amp = true
@@ -334,7 +334,7 @@ dir = '/path/to/akoki'
 tactics = '/path/to/tactics.json'
 
 [grp]
-state_file = '/home/you/Mortal/mortal/grp.pth'
+state_file = '/home/administrator/Mortal/mortal/grp.pth'
 
 [grp.network]
 hidden_size = 64
@@ -423,7 +423,7 @@ device: cuda:0 (NVIDIA GeForce GTX 3050)
 ### 观察训练
 
 ```bash
-tensorboard --logdir /home/you/Mortal/tensorboard --host 0.0.0.0
+tensorboard --logdir /home/administrator/Mortal/tensorboard --host 0.0.0.0
 # 关注：loss/dqn_loss、loss/cql_loss、test_play/avg_pt、test_play/avg_ranking
 ```
 
@@ -469,7 +469,7 @@ tensorboard --logdir /home/you/Mortal/tensorboard --host 0.0.0.0
 
 ```bash
 # 在 WSL2 里
-cp /home/you/Mortal/mortal/best.pth /mnt/e/project/MahjongCopilot/models/my_mortal.pth
+cp /home/administrator/Mortal/mortal/best.pth /mnt/e/Code/MahjongCopilot/models/my_mortal.pth
 ```
 
 在 Windows 侧编辑 `settings.json`：
@@ -501,7 +501,7 @@ Created bot: Local Mortal Bot. Supported Modes: [GameMode.MJ4P]
 ```python
 # verify_ckpt.py —— 检查 checkpoint 能否被 MahjongCopilot 加载
 import torch
-p = '/mnt/e/project/MahjongCopilot/models/my_mortal.pth'
+p = '/mnt/e/Code/MahjongCopilot/models/my_mortal.pth'
 s = torch.load(p, map_location='cpu')
 print('keys:', sorted(s.keys()))
 print('version:', s['config']['control']['version'])
@@ -553,8 +553,8 @@ python one_vs_three.py --state-file best.pth --opponent-state-file baseline.pth
 - 数据集（HF）：https://huggingface.co/datasets/nikketryhard/tenhou-houou-mjai
 - 数据集工具与说明：https://github.com/NikkeTryHard/tenhou-to-mjai
 - MJAI 协议：https://mjai.app
-- 你的项目加载逻辑：`E:\project\MahjongCopilot\bot\local\engine.py`
-- 项目部署备忘：`E:\project\MahjongCopilot\agent.md`
+- 你的项目加载逻辑：`E:\Code\MahjongCopilot\bot\local\engine.py`
+- 项目部署备忘：`E:\Code\MahjongCopilot\agent.md`
 
 ---
 

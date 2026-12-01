@@ -8,7 +8,7 @@ from liqi import MsgType
 from liqi import LiqiProto, LiqiMethod, LiqiAction
 
 import common.mj_helper as mj_helper
-from common.mj_helper import MjaiType, GameInfo, MJAI_WINDS, ChiPengGang, MSGangType
+from common.mj_helper import MjaiType, GameInfo, MJAI_WINDS, ChiPengGang, MSGangType, normalize_mjai_tile
 from common.log_helper import LOGGER
 from common.utils import GameMode
 from bot import Bot, reaction_convert_meta
@@ -46,6 +46,15 @@ class KyokuState:
         self.first_round:bool = True        # flag marking if it is the first move in new round
         self.self_in_reach:bool = False     # if self is in reach state
         self.player_reach:list = [False]*4  # list of player reach states
+        self.discards_by_player:list[set] = [set() for _ in range(4)]  # normalized tiles each player has discarded this kyoku
+        self.discard_order_by_player:list[list] = [[] for _ in range(4)]  # 每家牌河时序（早巡/晚巡判断）
+        self.melds_by_player:list[list] = [[] for _ in range(4)]  # 每家副露: [{'type','tiles','called'}]
+        self.discard_count:int = 0  # total discards this kyoku; used to derive turn number
+
+    @property
+    def turn(self) -> int:
+        """Approximate turn (巡) number: 1 turn ~ 4 discards in a 4-player game."""
+        return self.discard_count // 4 + 1
 
 class GameState:
     """ Stores Majsoul game state and processes inputs outputs to/from Bot"""
@@ -84,9 +93,26 @@ class GameState:
         """ if any new round has started (so game info is available)"""
         self.is_game_ended:bool = False         # if game has ended    
              
-    def get_game_info(self) -> GameInfo:
-        """ Return game info. Return None if N/A"""        
+    def get_game_info(self, alert_turn:int=0) -> GameInfo:
+        """ Return game info. Return None if N/A
+        alert_turn: from this turn onward, compute relative (partial) safety info. 0 disables."""
         if self.is_round_started:
+            # Genbutsu: a discard by a reached opponent is 100% safe against them.
+            # A tile is safe only if EVERY reached opponent has discarded it.
+            reached_others = [p for p in range(4)
+                              if p != self.seat and self.kyoku_state.player_reach[p]]
+            safe_tiles = []
+            partial_safe = {}
+            if reached_others:
+                candidate_sets = [self.kyoku_state.discards_by_player[p] for p in reached_others]
+                common = set.intersection(*candidate_sets) if candidate_sets else set()
+                safe_tiles = sorted(common)
+                # relative safety: how many reached opponents have discarded each tile
+                for s in candidate_sets:
+                    for t in s:
+                        partial_safe[t] = partial_safe.get(t, 0) + 1
+            turn = self.kyoku_state.turn
+            in_alert = bool(alert_turn and turn >= alert_turn)
             gi = GameInfo(
                 bakaze = self.kyoku_state.bakaze,
                 jikaze = self.kyoku_state.jikaze,
@@ -97,7 +123,11 @@ class GameState:
                 self_reached = self.kyoku_state.self_in_reach,
                 self_seat = self.seat,
                 player_reached = self.kyoku_state.player_reach.copy(),
-                is_first_round = self.kyoku_state.first_round,                
+                is_first_round = self.kyoku_state.first_round,
+                safe_tiles = safe_tiles,
+                turn = turn,
+                in_alert = in_alert,
+                partial_safe = partial_safe if in_alert else {},
             )
             return gi
         else:   # if game not started: None
@@ -127,16 +157,19 @@ class GameState:
             dict: Mjai message in dict format (i.e. AI's reaction) if any. May be None.
         """
         self.is_bot_calculating = True
-        start_time = time.time()
-        reaction = self._input_inner(liqi_msg)
-        time_used = time.time() - start_time
-        if reaction is not None:
-            # Update last_reaction (not none) and set it to pending
-            self.last_reaction = reaction
-            self.last_reaction_pending = True
-            self.last_reaction_time = time_used
-        self.is_bot_calculating = False
-        return reaction
+        try:
+            start_time = time.time()
+            reaction = self._input_inner(liqi_msg)
+            time_used = time.time() - start_time
+            if reaction is not None:
+                # Update last_reaction (not none) and set it to pending
+                self.last_reaction = reaction
+                self.last_reaction_pending = True
+                self.last_reaction_time = time_used
+            return reaction
+        finally:
+            # N1: guarantee the flag is reset even if _input_inner raises
+            self.is_bot_calculating = False
     
     def _input_inner(self, liqi_msg: dict) -> dict | None:        
         liqi_type = liqi_msg['type']
@@ -257,7 +290,13 @@ class GameState:
             raise RuntimeError(f"Unexpected seat len:{len(seatList)}")
         LOGGER.info("Game Mode: %s", self.game_mode.name)
         
-        self.seat = seatList.index(self.account_id)
+        try:
+            self.seat = seatList.index(self.account_id)
+        except ValueError:
+            # account id not in seat list (e.g. spectating or unexpected game info)
+            # fall back to seat 0 so the bot can still be initialized safely
+            LOGGER.warning("account_id %s not found in seatList %s, defaulting seat to 0", self.account_id, seatList)
+            self.seat = 0
         self.mjai_bot.init_bot(self.seat, self.game_mode)
         # Start_game has no effect for mjai bot, omit here
         self.mjai_pending_input_msgs.append(
@@ -286,7 +325,7 @@ class GameState:
         self.player_scores = liqi_data_data['scores']
         if self.game_mode in [GameMode.MJ3P]:
             self.player_scores = self.player_scores + [0]
-        tehais_mjai = [['?']*13]*4        
+        tehais_mjai = [['?']*13 for _ in range(4)]
         my_tehai_ms = liqi_data_data['tiles']
         self.kyoku_state.my_tehai = [mj_helper.cvt_ms2mjai(tile) for tile in my_tehai_ms]
         self.kyoku_state.my_tehai = mj_helper.sort_mjai_tiles(self.kyoku_state.my_tehai)
@@ -380,6 +419,12 @@ class GameState:
             actor = liqi_data_data['seat']
             tile_mjai = mj_helper.cvt_ms2mjai(liqi_data_data['tile'])
             tsumogiri = liqi_data_data['moqie']
+            # Track discards (normalized, red-agnostic) for genbutsu/safe-tile display
+            if 0 <= actor < 4:
+                norm = normalize_mjai_tile(tile_mjai)
+                self.kyoku_state.discards_by_player[actor].add(norm)
+                self.kyoku_state.discard_order_by_player[actor].append(norm)  # 牌河时序
+            self.kyoku_state.discard_count += 1
             if actor == self.seat:  # update self hand info
                 if self.kyoku_state.my_tsumohai:                
                     self.kyoku_state.my_tehai.append(self.kyoku_state.my_tsumohai)
@@ -471,6 +516,15 @@ class GameState:
                     )
                 case _:
                     raise ValueError(f"Unknown ChiPengGang type {liqi_data_data['type']}")
+            # 记录副露（用于预警系统的役种/听牌推断）
+            if 0 <= actor < 4:
+                meld_type = {ChiPengGang.Chi: 'chi', ChiPengGang.Peng: 'pon',
+                             ChiPengGang.Gang: 'daiminkan'}.get(liqi_data_data['type'], 'other')
+                self.kyoku_state.melds_by_player[actor].append({
+                    'type': meld_type,
+                    'tiles': [normalize_mjai_tile(t) for t in ([tile_mjai] + consumed_mjai)],
+                    'called': normalize_mjai_tile(tile_mjai),
+                })
             return self._react_all(liqi_data_data)
                     
         # LiqiAction.AnGangAddGang -> MJAI ANKAN / KAKAN
@@ -517,6 +571,14 @@ class GameState:
                             'consumed': consumed_mjai
                         }
                     )
+            # 记录暗杠/加杠（用于预警系统）
+            if 0 <= actor < 4:
+                meld_type = 'ankan' if liqi_data_data['type'] == MSGangType.AnGang else 'kakan'
+                self.kyoku_state.melds_by_player[actor].append({
+                    'type': meld_type,
+                    'tiles': [normalize_mjai_tile(t) for t in consumed_mjai],
+                    'called': None,
+                })
             return self._react_all(liqi_data_data)
         
         # (3p Mahjong only) LiqiAction.BaBei -> MJAI NUKIDORA
@@ -560,13 +622,16 @@ class GameState:
         
     def ms_end_kyoku(self) -> dict | None:
         """ End kyoku and get None as reaction"""
-        self.mjai_pending_input_msgs = []
-        # self.mjai_pending_input_msgs.append(
-        #     {
-        #         'type': MJAI_TYPE.END_KYOKU
-        #     }
-        # )
-        # self._react_all()
+        # A-补1: feed end_kyoku to mjai so its internal round state is reset.
+        # mjai replies {"type":"none"} in most cases, which we do not expose as an action.
+        self.mjai_pending_input_msgs = [
+            {
+                'type': MjaiType.END_KYOKU,
+                'actor': self.seat
+            }
+        ]
+        # No liqi operation data here -> pass data=None so _react_all does not early-return.
+        self._react_all()
         return None     # no reaction for end_kyoku
     
         
@@ -576,12 +641,14 @@ class GameState:
             # process end result
             pass
         
-        # self.mjai_pending_input_msgs.append(
-        #     {
-        #         'type': MJAI_TYPE.END_GAME
-        #     }
-        # )
-        # self._react_all()
+        # A-补1: feed end_game to mjai so its internal game state is finalized.
+        self.mjai_pending_input_msgs = [
+            {
+                'type': MjaiType.END_GAME,
+                'actor': self.seat
+            }
+        ]
+        self._react_all()
         self.is_game_ended = True
         return None     # no reaction for end_game
     

@@ -11,6 +11,7 @@ from mitmproxy.tools.dump import DumpMaster
 import common.utils as utils
 from common.utils import Folder
 from common.log_helper import LOGGER
+from game.replay import ReplayRecorder
 
 class WsType:
     """ websocket msg type"""
@@ -40,7 +41,48 @@ class WSDataInterceptor:
         self.message_queue = queue.Queue()      
         """Queue for unretrieved messages
         each element is: WSMessage"""
-        
+
+        # F7 复盘：暴露给外部（bot_manager）显式驱动对局边界的录制器。
+        # 默认关闭自动录制：优先由 bot_manager 在识别 authGame / flow end 时
+        # 调用 recorder.start_game / append / end_game，避免重复与误判。
+        self.recorder = ReplayRecorder()
+        self.auto_record:bool = False
+
+    @staticmethod
+    def _is_game_msg(content:bytes) -> bool:
+        """宽松判断一条 WS 消息是否属于对局（mjai/liqi 游戏流）。
+        不 import bot_manager，避免循环依赖；只做字符串特征匹配。"""
+        if not isinstance(content, bytes):
+            return False
+        try:
+            text = content.decode('utf-8', errors='ignore')
+        except Exception:  # pylint: disable=broad-except
+            return False
+        if not text:
+            return False
+        # liqi 方法名 / ActionPrototype 的游戏动作
+        game_marks = ('ActionPrototype', 'ActionNewRound', 'ActionDealTile',
+                      'ActionDiscardTile', 'ActionChiPengGang', 'ActionHule',
+                      'ActionNoTile', 'ActionLiuJu', 'authGame', 'GameEndResult',
+                      'NotifyGame', 'GameStart', 'mjai')
+        return any(mark.lower() in text.lower() for mark in game_marks)
+
+    def _auto_record_msg(self, msg:WSMessage):
+        """自动录制入口：仅在 auto_record 开启且消息属于对局时记录。
+        所有异常都被吞掉，录制失败绝不影响主程序转发。"""
+        if not self.auto_record:
+            return
+        try:
+            if self._is_game_msg(msg.content):
+                self.recorder.append({
+                    'flow_id': msg.flow_id,
+                    'timestamp': msg.timestamp,
+                    'raw': (msg.content.decode('utf-8', errors='ignore')
+                            if isinstance(msg.content, bytes) else str(msg.content)),
+                })
+        except Exception:  # pylint: disable=broad-except
+            pass
+
     def allow_url(self, url:str) -> bool:
         """ return true if url is allowed"""
         if not self.allowed_domains:
@@ -65,8 +107,14 @@ class WSDataInterceptor:
         """ ws message handler"""
         msg = flow.websocket.messages[-1]
         if self.allow_url(flow.request.pretty_url):
-            self.message_queue.put(WSMessage(flow.id, msg.timestamp, msg.content))
-        
+            wsm = WSMessage(flow.id, msg.timestamp, msg.content)
+            # 先转发（主逻辑），录制是旁路，绝不因录制失败影响转发
+            self.message_queue.put(wsm)
+            try:
+                self._auto_record_msg(wsm)
+            except Exception:  # pylint: disable=broad-except
+                pass
+
     def websocket_end(self, flow:HTTPFlow):
         """ ws flow end handler"""
         if self.allow_url(flow.request.pretty_url):
@@ -115,7 +163,13 @@ class MitmController:
         self.proxy_str:str = None
         
         self.ws_data_addon = WSDataInterceptor(allowed_domains)
+
+    @property
+    def recorder(self) -> ReplayRecorder:
+        """ F7 复盘录制器，供 bot_manager 显式驱动对局边界。"""
+        return self.ws_data_addon.recorder
         
+
     def start(self, port:int, mode=HTTP, upstream_proxy:str=None):
         """ Start mitm server thread
         params:
@@ -185,12 +239,18 @@ class MitmController:
         LOGGER.debug("mitm thread exiting")
     
     def stop(self):
-        """ shutdown mitm proxy server and join thread"""        
-        if self.mitm_thread and self.mitm_thread.is_alive():
-            self.dump_master.shutdown()
-            del self.dump_master
-            self.dump_master = None
-            self.mitm_thread.join()
+        """ shutdown mitm proxy server and join thread（可重复调用，运行时切换用）"""
+        thread = self.mitm_thread
+        if thread and thread.is_alive():
+            if self.dump_master:
+                try:
+                    self.dump_master.shutdown()
+                except Exception as e:
+                    LOGGER.debug('mitm shutdown error: %s', e)
+            thread.join(timeout=5)
+        self.mitm_thread = None
+        self.dump_master = None
+        self.proxy_str = None
     
     def is_running(self) -> bool:
         """ return True if mitm proxy server is running"""
@@ -202,7 +262,16 @@ class MitmController:
     def get_message(self, block:bool=False, timeout:float=None) -> WSMessage:
         """ pop ws message from the queue. raise queue.Empty if timeout or non-blocked"""
         msg = self.ws_data_addon.message_queue.get(block, timeout)
-        return msg    
+        return msg
+
+    def clear_messages(self):
+        """清空积压的 WS 消息（MITM 运行时切换时调用，避免旧消息污染新会话）。"""
+        q = self.ws_data_addon.message_queue
+        while True:
+            try:
+                q.get_nowait()
+            except queue.Empty:
+                break    
    
     def install_mitm_cert(self, timeout:float=5):
         """Check MITM cert, and install if needed

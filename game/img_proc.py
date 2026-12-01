@@ -19,6 +19,7 @@ def img_avg_diff(base_img:Image.Image, input_img:Image.Image, mask_img:Image.Ima
     Return:
         float: average pixel difference (only unmasked area)
     """
+    modified_mask = None   # N4: always initialized so mask=None path never raises UnboundLocalError
     # input_img = Image.open(input_file).convert('RGB')
     # resize input to mask or base img
     if mask_img:
@@ -32,23 +33,22 @@ def img_avg_diff(base_img:Image.Image, input_img:Image.Image, mask_img:Image.Ima
         # Set all non-black pixels to white
         modified_mask = mask_img.point(lambda p: 255 if p != 0 else 0)
     
-        # Apply the modified mask
-        base_img.putalpha(modified_mask)
-        input_img.putalpha(modified_mask)
-        base_img = Image.composite(base_img, Image.new('RGB', base_img.size, 'white'), modified_mask)
-        input_img = Image.composite(input_img, Image.new('RGB', input_img.size, 'white'), modified_mask)
-    
-    # Compare the images (after applying the mask)
+    # N4: do NOT add an alpha channel to the images. The previous putalpha() made
+    # diff RGBA, mixing the (constant) alpha difference into the statistics.
+    # Images are expected to be RGB; use ImageStat's mask support to ignore pixels.
     diff = ImageChops.difference(base_img, input_img)
-    stat = ImageStat.Stat(diff, mask=modified_mask)  # Use modified mask to ignore black pixels
+    if modified_mask is not None:
+        stat = ImageStat.Stat(diff, mask=modified_mask)
+        non_ignored_pixels = sum(1 for p in modified_mask.getdata() if p > 0)
+    else:
+        stat = ImageStat.Stat(diff)
+        non_ignored_pixels = base_img.width * base_img.height
     
-    # Calculate the average difference only for non-ignored pixels
-    non_ignored_pixels = sum(modified_mask.point(lambda p: p > 0 and 255).convert("L").point(bool).getdata())
     # Correct calculation of average difference
     if non_ignored_pixels:
         avg_diff = sum(stat.mean) / len(stat.mean)
     else:
-        avg_diff = 0    
+        avg_diff = 0
     return avg_diff
 
 

@@ -2,6 +2,7 @@
 import numpy as np
 import torch
 from torch.distributions import Normal, Categorical
+from common.log_helper import LOGGER
 from bot.local.model3p import Brain, DQN
 
 class MortalEngine:
@@ -91,16 +92,23 @@ def sample_top_p(logits, p):
     sampled = probs_idx.gather(-1, probs_sort.multinomial(1)).squeeze(-1)
     return sampled
 
-def get_engine(model_file:str) -> MortalEngine:
-    """ return engine for 3p"""
+def get_engine(model_file:str, device:str='auto') -> MortalEngine:
+    """ return engine for 3p
+    params:
+        model_file(str): Mortal 3p model file path
+        device(str): 'auto' (CUDA if available else CPU), 'cpu' or 'cuda'"""
+    if device == 'cpu':
+        torch_device = torch.device('cpu')
+    elif device == 'cuda':
+        if torch.cuda.is_available():
+            torch_device = torch.device('cuda')
+        else:
+            LOGGER.warning("CUDA requested but not available, falling back to CPU")
+            torch_device = torch.device('cpu')
+    else:  # 'auto' and any unknown value keeps the legacy behaviour
+        torch_device = torch.device('cuda') if torch.cuda.is_available() else torch.device('cpu')
 
-    # check if GPU is available
-    if torch.cuda.is_available():
-        device = torch.device('cuda')
-    else:
-        device = torch.device('cpu')
-
-    state = torch.load(model_file, map_location=device)
+    state = torch.load(model_file, map_location=torch_device, weights_only=True)
     mortal = Brain(
         version=state['config']['control']['version'],
         conv_channels=state['config']['resnet']['conv_channels'],
@@ -113,7 +121,7 @@ def get_engine(model_file:str) -> MortalEngine:
         mortal,
         dqn,
         is_oracle = False,
-        device = device,
+        device = torch_device,
         enable_amp = False,
         enable_quick_eval = False,
         enable_rule_based_agari_guard = True,

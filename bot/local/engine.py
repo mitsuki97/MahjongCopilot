@@ -2,6 +2,7 @@
 import torch
 import numpy as np
 from torch.distributions import Normal, Categorical
+from common.log_helper import LOGGER
 from bot.local.model import Brain, DQN
 
 class MortalEngine:
@@ -91,18 +92,27 @@ def sample_top_p(logits, p):
     sampled = probs_idx.gather(-1, probs_sort.multinomial(1)).squeeze(-1)
     return sampled
 
-def get_engine(model_file:str) -> MortalEngine:
+def get_engine(model_file:str, device:str='auto') -> MortalEngine:
     """ Create and return Mortal engine object
     params:
-        model_file(str): Mortal model file path"""
-    # check if GPU is available
-    if torch.cuda.is_available():
-        device = torch.device('cuda')
-    else:
-        device = torch.device('cpu')
+        model_file(str): Mortal model file path
+        device(str): 'auto' (CUDA if available else CPU), 'cpu' or 'cuda'"""
+    # resolve the requested device, with a safe fallback for unavailable CUDA
+    if device == 'cpu':
+        torch_device = torch.device('cpu')
+    elif device == 'cuda':
+        if torch.cuda.is_available():
+            torch_device = torch.device('cuda')
+        else:
+            LOGGER.warning("CUDA requested but not available, falling back to CPU")
+            torch_device = torch.device('cpu')
+    else:  # 'auto' and any unknown value keeps the legacy behaviour
+        torch_device = torch.device('cuda') if torch.cuda.is_available() else torch.device('cpu')
 
-    # Get the path of control_state_file = current directory / control_state_file
-    state = torch.load(model_file, map_location=device)
+    # load checkpoint without executing arbitrary pickle code; Mortal
+    # checkpoints only contain dicts/strings/ints/tensors, which torch 2.4's
+    # weights_only loader supports natively.
+    state = torch.load(model_file, map_location=torch_device, weights_only=True)
 
     mortal = Brain(version=state['config']['control']['version'],
         conv_channels=state['config']['resnet']['conv_channels'],
@@ -115,7 +125,7 @@ def get_engine(model_file:str) -> MortalEngine:
         mortal,
         dqn,
         is_oracle = False,
-        device = device,
+        device = torch_device,
         enable_amp = False,
         enable_quick_eval = False,
         enable_rule_based_agari_guard = False,

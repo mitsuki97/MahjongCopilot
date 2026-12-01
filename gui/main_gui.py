@@ -18,6 +18,7 @@ from updater import Updater, UpdateStatus
 from .utils import GUI_STYLE
 from .settings_window import SettingsWindow
 from .help_window import HelpWindow
+from .replay_window import ReplayWindow
 from .widgets import *  # pylint: disable=wildcard-import, unused-wildcard-import
 
 
@@ -36,7 +37,8 @@ class MainGUI(tk.Tk):
         self.protocol("WM_DELETE_WINDOW", self._on_exit)        # confirmation before close window  
         size = (620,540)      
         self.geometry(f"{size[0]}x{size[1]}")
-        self.minsize(*size)
+        self.minsize(480, 360)      # allow shrinking on small screens / browser zoom
+
         # Styling
         scaling_factor = self.winfo_fpixels('1i') / 96
         GUI_STYLE.set_dpi_scaling(scaling_factor)
@@ -51,6 +53,7 @@ class MainGUI(tk.Tk):
 
         # create window widgets
         self._create_widgets()
+        self._bind_hotkeys()
 
         self.bot_manager.start()        # start the main program
         self.gui_update_delay = 50      # in ms
@@ -83,6 +86,9 @@ class MainGUI(tk.Tk):
         # buttons on toolbar
         self.toolbar.add_sep()
         self.toolbar.add_button(self.st.lan().SETTINGS, 'settings.png', self._on_btn_settings_clicked)
+        # 模式切换：MITM(Copilot) / Vision(纯视觉)，点击即切换
+        self.btn_mode = self.toolbar.add_button('模式切换', 'play.png', self._on_btn_mode_clicked)
+        self.toolbar.add_button('复盘统计', 'log.png', self._on_btn_replay_clicked)
         self.toolbar.add_button(self.st.lan().OPEN_LOG_FILE, 'log.png', self._on_btn_log_clicked)
         self.btn_help = self.toolbar.add_button(self.st.lan().HELP, 'help.png', self._on_btn_help_clicked)
         self.toolbar.add_sep()
@@ -134,16 +140,30 @@ class MainGUI(tk.Tk):
         self.grid_frame.grid_rowconfigure(cur_row, weight=0)
         
         cur_row += 1
+        # Keep ai_guide_var for backwards compatibility, but render in a read-only
+        # Text widget so long guidance wraps and can be scrolled instead of being
+        # clipped by a fixed-height Label.
         self.ai_guide_var = tk.StringVar()
-        self.text_ai_guide = tk.Label(
-            self.grid_frame,
-            textvariable=self.ai_guide_var,
+        self.ai_guide_var.trace_add('write', lambda *_: self._sync_ai_guide_text())
+        guide_frame = tk.Frame(self.grid_frame)
+        guide_frame.grid(row=cur_row, **grid_args)
+        self.grid_frame.grid_rowconfigure(cur_row, weight=1)
+        guide_frame.grid_columnconfigure(0, weight=1)
+        guide_frame.grid_rowconfigure(0, weight=1)
+        self.text_ai_guide = tk.Text(
+            guide_frame,
+            height=5, wrap=tk.WORD,
             font=GUI_STYLE.font_normal("Segoe UI Emoji",22),
-            height=5, anchor=tk.NW, justify=tk.LEFT,
-            relief=tk.SUNKEN, padx=5,pady=5,
+            relief=tk.SUNKEN, padx=5, pady=5,
+            spacing1=2, spacing3=2,
             )
-        self.text_ai_guide.grid(row=cur_row, **grid_args)
-        self.grid_frame.grid_rowconfigure(cur_row, weight=1)        
+        self.text_ai_guide.grid(row=0, column=0, sticky=tk.NSEW)
+        guide_scrollbar = ttk.Scrollbar(
+            guide_frame, orient=tk.VERTICAL, command=self.text_ai_guide.yview)
+        guide_scrollbar.grid(row=0, column=1, sticky=tk.NS)
+        self.text_ai_guide.configure(yscrollcommand=guide_scrollbar.set)
+        self.text_ai_guide.tag_configure('guide', justify=tk.LEFT, spacing1=2, spacing3=2)
+        self.text_ai_guide.configure(state=tk.DISABLED)
 
         # === game info ===
         cur_row += 1
@@ -161,7 +181,27 @@ class MainGUI(tk.Tk):
             )
         self.text_gameinfo.grid(row=cur_row, **grid_args)
         self.grid_frame.grid_rowconfigure(cur_row, weight=1)
-        
+
+        # === 预警详情（规则引擎，桌面补充） ===
+        cur_row += 1
+        _label = ttk.Label(self.grid_frame, text='🛡 预警详情')
+        _label.grid(row=cur_row, **grid_args)
+        self.grid_frame.grid_rowconfigure(cur_row, weight=0)
+        cur_row += 1
+        self.warning_frame = tk.Frame(self.grid_frame)
+        self.warning_frame.grid(row=cur_row, **grid_args)
+        self.grid_frame.grid_rowconfigure(cur_row, weight=1)
+        self.text_warnings = tk.Text(
+            self.warning_frame, height=4, wrap=tk.WORD,
+            font=GUI_STYLE.font_normal("Microsoft YaHei", 10),
+            relief=tk.SUNKEN, padx=4, pady=4,
+        )
+        self.text_warnings.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        w_scroll = ttk.Scrollbar(self.warning_frame, orient=tk.VERTICAL,
+                                 command=self.text_warnings.yview)
+        w_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self.text_warnings.configure(yscrollcommand=w_scroll.set, state=tk.DISABLED)
+
         # === Model info ===
         cur_row += 1
         self.model_bar = StatusBar(self.grid_frame, 2)
@@ -174,9 +214,49 @@ class MainGUI(tk.Tk):
         self.status_bar.grid(row=cur_row, column=0, sticky='ew', padx=1, pady=1)
         self.grid_frame.grid_rowconfigure(cur_row, weight=0)
     
+    def _sync_ai_guide_text(self):
+        """Mirror ai_guide_var into the read-only Text widget.
+
+        ai_guide_var is retained for compatibility; all writes still go through
+        tk.StringVar.set(), and this method (also attached as a write trace)
+        keeps the scrollable Text widget in sync.
+        """
+        if not hasattr(self, 'text_ai_guide'):
+            return
+        value = self.ai_guide_var.get()
+        self.text_ai_guide.configure(state=tk.NORMAL)
+        self.text_ai_guide.delete('1.0', tk.END)
+        if value:
+            self.text_ai_guide.insert('1.0', value, 'guide')
+        self.text_ai_guide.configure(state=tk.DISABLED)
+        self.text_ai_guide.yview_moveto(0.0)
+
+    def _update_warning_detail_text(self):
+        """把 bot_manager 的最新预警详情镜像到桌面只读 Text（仅在变化时刷新）。"""
+        if not hasattr(self, 'text_warnings'):
+            return
+        warnings = list(getattr(self.bot_manager, 'current_warnings', []))
+        lines = []
+        for w in warnings:
+            lines.extend(w.detail_lines())
+            lines.append('')
+        text = '\n'.join(lines) if lines else '（当前无预警）'
+        if text == getattr(self, '_last_warning_text', None):
+            return
+        self._last_warning_text = text
+        self.text_warnings.configure(state=tk.NORMAL)
+        self.text_warnings.delete('1.0', tk.END)
+        self.text_warnings.insert('1.0', text)
+        self.text_warnings.configure(state=tk.DISABLED)
+
     def report_callback_exception(self, exc, val, tb):
-        """ override exception handling: write to log"""
+        """ override exception handling: write to log and surface in status bar"""
         LOGGER.error("GUI uncaught exception: %s", exc, exc_info=True)
+        if getattr(self, 'status_bar', None) is not None:
+            try:
+                self.status_bar.update_column(2, f"GUI error: {exc}", self.icon_red)
+            except Exception:  # pylint: disable=bare-except
+                pass
         # super().report_callback_exception(exc, val, tb)
     
     def _on_autojoin_level_selected(self, _event):
@@ -220,9 +300,28 @@ class MainGUI(tk.Tk):
             self.bot_manager.enable_autojoin()
             
 
+    def _on_btn_mode_clicked(self):
+        """运行时切换 MITM(Copilot) / Vision(纯视觉) 模式。"""
+        target = not getattr(self.st, 'enable_mitm', True)
+        self.bot_manager.request_mode(target)
+        # 实际切换在 bot 线程完成，状态栏会在下一帧反映当前模式
+
+    def _on_btn_replay_clicked(self):
+        """打开复盘统计窗口"""
+        ReplayWindow(self, self.st)
+
     def _on_btn_log_clicked(self):
         # LOGGER.debug('Open log')
-        os.startfile(LogHelper.log_file_name)
+        try:
+            if os.name != 'nt':
+                raise OSError("Opening files from the GUI is only supported on Windows")
+            os.startfile(LogHelper.log_file_name)   # pylint: disable=no-member
+        except Exception as e:
+            LOGGER.warning('Could not open log file: %s', e)
+            messagebox.showerror(
+                self.st.lan().APP_TITLE,
+                f"Could not open log file: {e}",
+                parent=self)
         
 
     def _on_btn_settings_clicked(self):
@@ -237,11 +336,14 @@ class MainGUI(tk.Tk):
                 self.bot_manager.set_bot_update()
             if settings_window.gui_need_reload:
                 self.reload_gui()
-            # mitm port occupy issue. Need to restart program for now
-            # if settings_window.mitm_proxinject_updated:
-                # message box to tell user to restart
-                
-            #     self.bot_manager.set_mitm_proxinject_update()
+            # MITM port/proxy changes require a full program restart. The old
+            # bot_manager.set_mitm_proxinject_update() call was disabled because
+            # the method may not exist; surface a restart hint to the user instead.
+            if getattr(settings_window, 'mitm_proxinject_updated', False):
+                messagebox.showinfo(
+                    self.st.lan().SETTINGS,
+                    self.st.lan().SETTINGS_TIPS,
+                    parent=self)
             
 
     def _on_btn_help_clicked(self):
@@ -249,8 +351,20 @@ class MainGUI(tk.Tk):
         help_win = HelpWindow(self, self.st, self.updater)
         help_win.transient(self)
         help_win.grab_set()
-        
-    
+        return help_win
+
+    def _bind_hotkeys(self):
+        """Bind global keyboard shortcuts.
+
+        F1 opens help, Ctrl+, opens settings and Ctrl+Q exits. bind_all is used
+        so the shortcuts work even when a child widget (e.g. a Combobox) has
+        focus; these key combinations are not claimed by ttk widgets.
+        """
+        self.bind_all('<F1>', lambda _e: self._on_btn_help_clicked())
+        self.bind_all('<Control-comma>', lambda _e: self._on_btn_settings_clicked())
+        self.bind_all('<Control-q>', lambda _e: self._on_exit())
+        self.bind_all('<Control-Q>', lambda _e: self._on_exit())
+
     def _on_exit(self):
         # Exit the app
         # pop up that confirm if the user really wants to quit
@@ -323,8 +437,10 @@ class MainGUI(tk.Tk):
             for tile_str, weight in options:
                 ai_guide_str += f" {tile_str:8}  {weight*100:4.0f}%\n"
             self.ai_guide_var.set(ai_guide_str)
+            self._sync_ai_guide_text()
         else:
             self.ai_guide_var.set("")
+            self._sync_ai_guide_text()
 
         # update game info: display tehai + tsumohai
         gi:GameInfo = self.bot_manager.get_game_info()
@@ -337,6 +453,9 @@ class MainGUI(tk.Tk):
             self.gameinfo_var.set(hand_str)
         else:
             self.gameinfo_var.set("")
+
+        # 预警详情（规则引擎）
+        self._update_warning_detail_text()
 
         # bot/model info
         if self.bot_manager.is_bot_created():
@@ -366,13 +485,19 @@ class MainGUI(tk.Tk):
             self.model_bar.update_column(1, '')
 
         # Status bar
+        # 当前运行模式（MITM / Vision）
+        mode_label = 'MITM' if getattr(self.st, 'enable_mitm', True) else 'Vision'
+        if self.bot_manager.pending_mode_switch is not None:
+            mode_label += ' (切换中…)'
+
         # main thread
         fps_disp = min([999, self.bot_manager.fps_counter.fps])
         fps_str = f"({fps_disp:3.0f})"
+        thread_label = f"{mode_label} | {self.st.lan().MAIN_THREAD}{fps_str}"
         if self.bot_manager.is_running():       # main thread
-            self.status_bar.update_column(0, self.st.lan().MAIN_THREAD + fps_str, self.icon_green)
+            self.status_bar.update_column(0, thread_label, self.icon_green)
         else:
-            self.status_bar.update_column(0, self.st.lan().MAIN_THREAD + fps_str, self.icon_red)        
+            self.status_bar.update_column(0, thread_label, self.icon_red)        
 
         # client/browser
         client_type = self.bot_manager.get_game_client_type()

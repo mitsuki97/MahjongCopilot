@@ -112,7 +112,7 @@ class HelpWindow(tk.Toplevel):
                 self.update_button.configure(
                     text=lan.START_UPDATE,
                     state=tk.NORMAL,
-                    command = self.updater.start_update)
+                    command=self._start_update)  # restore confirmation dialog
             case UpdateStatus.ERROR:
                 self.update_str_var.set(str(self.updater.update_exception))
                 self.update_button.configure(

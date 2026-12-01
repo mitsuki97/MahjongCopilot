@@ -36,7 +36,7 @@ Features:
 ### 开发
 
 1. 克隆 repo
-2. 安装 Python 虚拟环境。Python 版本推荐 3.11.
+2. 安装 Python 虚拟环境。Python 3.11 推荐；3.12.x 已实测可用（见 agent.md）。
 3. 安装 requirements.txt 中的依赖。
 4. 安装 Playwright + Chromium
 5. 主程序入口: main.py
@@ -44,7 +44,7 @@ Features:
 ### To Develope
 
 1. Clone the repo
-2. Install Python virtual environment. Python version 3.11 recommended.
+2. Install Python virtual environment. Python 3.11 recommended; 3.12.x verified working (see agent.md).
 3. Install dependencies from requirements.txt
 4. Install Playwright + Chromium
 5. Main entry: main.py
