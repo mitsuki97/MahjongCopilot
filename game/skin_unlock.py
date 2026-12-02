@@ -59,11 +59,14 @@ class SkinUnlock:
         self.title = 0
         self.nickname = ''
         self.loading_image = []
-        self.views = {i: [] for i in range(10)}
+        # views 统一为 list[dict]（与 _merge_saved_views / _remember_request 一致）。
+        # 旧版本初始化为 dict 导致装扮保存/加载结构错乱，装扮选了不生效。
+        self.views = [{'index': i, 'slots': []} for i in range(10)]
         self.views_index = 0
         self.emoji = False
         self.bianjietishi = False
         self.account_id = None
+        self.contract = b''   # 伪装请求需要；未收到登录前为空则不伪装
         self._load_config()
 
     def is_available(self) -> bool:
@@ -90,12 +93,39 @@ class SkinUnlock:
                 self.nickname = cfg['nickname']
             if isinstance(cfg.get('loading_image'), list):
                 self.loading_image = list(cfg['loading_image'])
-            if isinstance(cfg.get('views_index'), int):
-                self.views_index = cfg['views_index']
-            if isinstance(cfg.get('views'), list):
-                self.views = cfg['views']
-            LOGGER.info('Skin unlock config loaded: character=%s, %d custom skins',
-                        self.character, len(chars))
+            # views_index 校验范围 0..9，非法回退
+            vi = cfg.get('views_index')
+            if isinstance(vi, int) and 0 <= vi <= 9:
+                self.views_index = vi
+            raw_views = cfg.get('views')
+            if isinstance(raw_views, list) and raw_views:
+                # 迁移/校验：只保留有 index + slots 的 dict 项
+                cleaned = []
+                for v in raw_views:
+                    if isinstance(v, dict) and isinstance(v.get('index'), int):
+                        v['slots'] = [s for s in (v.get('slots') or []) if isinstance(s, dict)]
+                        cleaned.append(v)
+                if cleaned:
+                    self.views = cleaned
+            elif isinstance(raw_views, dict):
+                # 兼容旧版 dict 形态 {0:[], 1:[]...}
+                migrated = []
+                for k, v in raw_views.items():
+                    try:
+                        idx = int(k)
+                    except (ValueError, TypeError):
+                        continue
+                    slots = [s for s in (v if isinstance(v, list) else []) if isinstance(s, dict)]
+                    migrated.append({'index': idx, 'slots': slots})
+                if migrated:
+                    self.views = migrated
+            # character 合法性校验：非法 ID 会算出非法皮肤 → 黑屏
+            valid_chars = {int(x) for x in self.max_data.get('character', [])}
+            if self.character not in valid_chars and valid_chars:
+                LOGGER.warning('Saved character %s invalid, reset to default', self.character)
+                self.character = DEFAULT_CHARACTER
+            LOGGER.info('Skin unlock config loaded: character=%s, views=%d',
+                        self.character, len(self.views))
         except Exception as e:
             LOGGER.debug('skin unlock config load failed: %s', e)
 
@@ -147,8 +177,16 @@ class SkinUnlock:
             return buf, False, False
         method = blocks[0]['data'].decode(errors='ignore')
         if method == '.lq.NotifyAccountUpdate':
-            # 掉线重连时角色信息推送会覆盖本地解锁，直接丢弃
-            return buf, False, True
+            # 只在推送里带 character 更新时才丢弃（该更新会覆盖本地解锁的角色）。
+            # ⚠️ 不能直接丢整条：NotifyAccountUpdate 还携带 bag/achievement/
+            # daily_task/title 等其他更新，全部丢弃会导致这些功能异常。
+            try:
+                data = pb.NotifyAccountUpdate.FromString(blocks[1]['data'])
+                if data.update.HasField('character'):
+                    return buf, False, True
+            except Exception:
+                pass
+            return buf, False, False
         if method == '.lq.NotifyGameFinishRewardV2':
             # 结算奖励里角色经验清零，避免覆盖满级
             try:
@@ -179,15 +217,23 @@ class SkinUnlock:
             '.lq.Lobby.saveCommonViews', '.lq.Lobby.useCommonView',
             '.lq.Lobby.receiveCharacterRewards', '.lq.Lobby.setRandomCharacter',
         }
-        if method not in fake_methods and method != '.lq.Lobby.loginBeat':
+        # 真实心跳必须原样放行：伪造空 contract 心跳会破坏保活、导致掉线。
+        # 只顺手提取 contract（登录前靠它缓存），绝不改写该包。
+        if method == '.lq.Lobby.loginBeat':
+            self._remember_request(method, blocks[1]['data'])
+            return buf, False, False
+        if method not in fake_methods:
             return buf, False, False
         # 保存配置（尽力而为）
         self._remember_request(method, blocks[1]['data'])
-        # 伪装为 loginBeat（带 contract），让客户端以为请求成功
+        # 伪装为 loginBeat（带 contract），让客户端以为请求成功。
+        # 没有 contract（还没收到登录响应）时不伪装，避免发空 contract 心跳。
+        if not self.contract:
+            LOGGER.debug('skin unlock: no contract yet, skip faking %s', method)
+            return buf, False, False
         try:
-            contract = getattr(self, 'contract', b'')
             fake = pb.ReqLoginBeat()
-            fake.contract = contract
+            fake.contract = self.contract
             new_blocks = [
                 {'id': 1, 'type': 'string', 'data': b'.lq.Lobby.loginBeat'},
                 {'id': 2, 'type': 'string', 'data': fake.SerializeToString()},
@@ -211,23 +257,36 @@ class SkinUnlock:
                 d = pb.ReqSetLoadingImage.FromString(payload)
                 self.loading_image = list(d.images)
             elif method == '.lq.Lobby.saveCommonViews':
-                # 装扮/手牌样式等槽位选择：记下每个 Views 里的 ViewSlot
+                # ReqSaveCommonViews.views 是 repeated 裸 ViewSlot（slot/item_id/
+                # type/item_id_list），没有 index/values！旧代码用 v.index/v.values
+                # 解析导致 slots 全空 → 装扮选了不显示。这里按真实结构保存。
                 d = pb.ReqSaveCommonViews.FromString(payload)
-                views = []
-                for v in d.views:
-                    slots = []
-                    for s in v.values:
-                        slots.append({'slot': s.slot, 'item_id': s.item_id,
-                                      'type': s.type, 'item_id_list': list(s.item_id_list)})
-                    views.append({'index': v.index, 'slots': slots})
-                self.views = views
-                self.views_index = getattr(d, 'save_index', self.views_index)
+                slots = []
+                for s in d.views:   # s 直接就是 ViewSlot
+                    slots.append({'slot': s.slot, 'item_id': s.item_id,
+                                  'type': s.type, 'item_id_list': list(s.item_id_list)})
+                save_index = int(getattr(d, 'save_index', 0))
+                is_use = int(getattr(d, 'is_use', 0))
+                # 用 save_index 作为该套装扮页的 index
+                target = None
+                for v in self.views:
+                    if v.get('index') == save_index:
+                        target = v; break
+                if target is None:
+                    target = {'index': save_index, 'slots': []}
+                    self.views.append(target)
+                target['slots'] = slots
+                self.views_index = save_index
+                if is_use:
+                    self.views_index = save_index
             elif method == '.lq.Lobby.useCommonView':
                 d = pb.ReqUseCommonView.FromString(payload)
                 self.views_index = d.index
             elif method == '.lq.Lobby.loginBeat':
                 d = pb.ReqLoginBeat.FromString(payload)
-                self.contract = d.contract
+                # 只用非空 contract 覆盖，避免真实心跳的空值污染缓存
+                if getattr(d, 'contract', b''):
+                    self.contract = d.contract
             # 选择类请求变更后落盘，关闭程序也不丢
             if method in ('.lq.Lobby.changeMainCharacter', '.lq.Lobby.changeCharacterSkin',
                           '.lq.Lobby.useTitle', '.lq.Lobby.setLoadingImage',
@@ -255,7 +314,9 @@ class SkinUnlock:
             try:
                 d = pb.ResLogin.FromString(payload)
                 self.account_id = d.account_id
-                self.contract = getattr(d, 'contract', b'')
+                # ⚠️ ResLogin 没有 contract 字段！旧代码 getattr(d,'contract',b'')
+                # 会把缓存的真实 contract 清空，导致后续伪装请求发空心跳掉线。
+                # contract 只能从客户端真实 ReqLoginBeat 提取。
                 if hasattr(d, 'account'):
                     d.account.avatar_id = self._skin_for(self.character)
                     d.account.title = self.title
@@ -265,10 +326,15 @@ class SkinUnlock:
         elif method == '.lq.Lobby.fetchInfo':   # 网页版
             try:
                 d = pb.ResFetchInfo.FromString(payload)
+                # 注意：ResFetchInfo 无 account/account_id 字段，账号 ID 只来自
+                # oauth2Login/login 响应（已在上分支处理），这里不做无效兜底。
                 self._unlock_character_info(d.character_info)
                 self._unlock_bag(d.bag_info.bag)
                 self._unlock_titles(d.title_list)
-                self._unlock_views(d.all_common_views)
+                # 装扮：保留服务端全量可选列表，只把"当前使用页"的槽位替换成
+                # 本地已保存的选择。不能直接 ClearField('views')（会清空可选
+                # 列表导致装扮界面空白），也不能完全不管（选的装扮不生效）。
+                self._merge_saved_views(d.all_common_views)
                 blocks[1]['data'] = d.SerializeToString(); changed = True
             except Exception:
                 pass
@@ -295,7 +361,12 @@ class SkinUnlock:
                 pass
         elif method == '.lq.Lobby.fetchAllCommonViews':
             try:
-                self._unlock_views_msg(pb.ResAllcommonViews, blocks)
+                # 保留服务端下发的全量装扮列表，只把当前使用页 use 改成我的选择。
+                # ⚠️ 不能直接 new 空消息替换：AllCommonViews 是"所有可选视图"列表，
+                # 清空会让装扮界面空白/无法选择。
+                d = pb.ResAllcommonViews.FromString(payload)
+                self._merge_saved_views(d)
+                blocks[1]['data'] = d.SerializeToString()
                 changed = True
             except Exception:
                 pass
@@ -321,9 +392,11 @@ class SkinUnlock:
     def _skin_for(self, character_id: int) -> int:
         return self.characters.get(int(character_id), _default_skin(int(character_id)))
 
-    def _fill_character(self, c, character_id: int):
-        """把单个角色填满好感度（满级）+ 指定皮肤。"""
-        c.charid = character_id
+    def _fill_character(self, c, character_id: int, set_skin: bool = True):
+        """把单个角色填满好感度（满级）。set_skin=False 时只补好感度，
+        不改 charid/skin（用于其他玩家/机器人，避免把对方的皮肤/角色也改掉）。"""
+        if set_skin:
+            c.charid = character_id
         c.exp = 0
         c.is_upgraded = True
         c.level = 5
@@ -331,10 +404,11 @@ class SkinUnlock:
             c.rewarded_level.extend([1, 2, 3, 4, 5])
         except Exception:
             pass
-        try:
-            c.skin = self._skin_for(character_id)
-        except Exception:
-            pass
+        if set_skin:
+            try:
+                c.skin = self._skin_for(character_id)
+            except Exception:
+                pass
         # 表情解锁（默认关闭）：填当前角色的专属表情。
         # 警告：别人看到的仍是其原角色表情，对局里发专属表情≈自爆卡车。
         if self.emoji_unlock:
@@ -380,18 +454,26 @@ class SkinUnlock:
         if not hasattr(bag, 'items'):
             return
         original = list(bag.items)
+        existing = {it.item_id for it in original}
         bag.ClearField('items')
         for it in original:
             bag.items.add().CopyFrom(it)
+        # 追加时判重，避免重复 item_id 导致客户端显示异常
+        def add_once(iid):
+            iid = int(iid)
+            if iid in existing:
+                return
+            existing.add(iid)
+            it = bag.items.add(); it.item_id = iid; it.stack = 1
         if self.fast_mode:
             # 快速模式：只补默认加载图（不塞 487 物品 + 269 图）
             for iid in self.max_data.get('loading_image', [])[:3]:
-                it = bag.items.add(); it.item_id = int(iid); it.stack = 1
+                add_once(iid)
         else:
             for iid in self.max_data.get('item', []):
-                it = bag.items.add(); it.item_id = int(iid); it.stack = 1
+                add_once(iid)
             for iid in self.max_data.get('loading_image', []):
-                it = bag.items.add(); it.item_id = int(iid); it.stack = 1
+                add_once(iid)
 
     def _unlock_titles(self, d):
         if not hasattr(d, 'title_list'):
@@ -421,6 +503,41 @@ class SkinUnlock:
         if hasattr(d, 'use'):
             d.use = self.views_index
 
+    def _merge_saved_views(self, d):
+        """保留服务端全量可选装扮列表，只覆盖当前使用页的槽位为本地已保存选择。
+
+        这样装扮界面仍能看到所有可选项，同时进入游戏用的是你上次选的样式。
+        """
+        if not hasattr(d, 'views'):
+            return
+        saved = None
+        for v in self.views or []:
+            if isinstance(v, dict) and v.get('index') == self.views_index:
+                saved = v; break
+        if not saved or not saved.get('slots'):
+            # 没有本地选择：只设置 use，保留服务端列表原样
+            if hasattr(d, 'use'):
+                d.use = self.views_index
+            return
+        # 找到服务端对应页，只替换它的 values
+        target = None
+        for v in d.views:
+            if v.index == self.views_index:
+                target = v; break
+        if target is not None:
+            target.ClearField('values')
+            for s in saved['slots']:
+                vs = target.values.add()
+                vs.slot = int(s.get('slot', 0))
+                vs.item_id = int(s.get('item_id', 0))
+                vs.type = int(s.get('type', 0))
+                try:
+                    vs.item_id_list.extend([int(x) for x in s.get('item_id_list', [])])
+                except Exception:
+                    pass
+        if hasattr(d, 'use'):
+            d.use = self.views_index
+
     def _unlock_views(self, d):
         if not hasattr(d, 'all_common_views'):
             return
@@ -431,6 +548,11 @@ class SkinUnlock:
         self._fill_views_msg(d)
         blocks[1]['data'] = d.SerializeToString()
 
+    def _is_me(self, p) -> bool:
+        """安全判断玩家是否为自己：account_id 必须有值且匹配，避免 None==None 误判。"""
+        aid = getattr(p, 'account_id', None)
+        return self.account_id is not None and aid is not None and aid == self.account_id
+
     def _unlock_players(self, method: str, payload: bytes, blocks) -> bool:
         """对局/房间内玩家：满级好感度 + 自己的皮肤。"""
         try:
@@ -439,7 +561,7 @@ class SkinUnlock:
                 players = list(d.players)
                 robots = list(getattr(d, 'robots', []))
                 for p in players:
-                    if getattr(p, 'account_id', None) == self.account_id:
+                    if self._is_me(p):
                         # 仅改自己的角色：charid + skin + avatar 一起改，
                         # 否则游戏里只有头像变、3D模型还是原来的。
                         if hasattr(p, 'character'):
@@ -448,28 +570,28 @@ class SkinUnlock:
                     else:
                         # 其他玩家只补满级好感度，不动 charid
                         if hasattr(p, 'character'):
-                            self._fill_character(p.character, getattr(p.character, 'charid', 200001))
+                            self._fill_character(p.character, getattr(p.character, 'charid', 200001), set_skin=False)
                 for p in robots:
                     if hasattr(p, 'character'):
-                        self._fill_character(p.character, getattr(p.character, 'charid', 200001))
+                        self._fill_character(p.character, getattr(p.character, 'charid', 200001), set_skin=False)
             elif method == '.lq.Lobby.createRoom':
                 d = pb.ResCreateRoom.FromString(payload)
                 for p in d.room.persons:
-                    if getattr(p, 'account_id', None) == self.account_id:
+                    if self._is_me(p):
                         if hasattr(p, 'character'):
                             self._fill_character(p.character, self.character)
                         p.avatar_id = self._skin_for(self.character)
                     elif hasattr(p, 'character'):
-                        self._fill_character(p.character, getattr(p.character, 'charid', 200001))
+                        self._fill_character(p.character, getattr(p.character, 'charid', 200001), set_skin=False)
             elif method == '.lq.Lobby.fetchRoom':
                 d = pb.ResSelfRoom.FromString(payload)
                 for p in d.room.persons:
-                    if getattr(p, 'account_id', None) == self.account_id:
+                    if self._is_me(p):
                         if hasattr(p, 'character'):
                             self._fill_character(p.character, self.character)
                         p.avatar_id = self._skin_for(self.character)
                     elif hasattr(p, 'character'):
-                        self._fill_character(p.character, getattr(p.character, 'charid', 200001))
+                        self._fill_character(p.character, getattr(p.character, 'charid', 200001), set_skin=False)
             else:
                 return False
             blocks[1]['data'] = d.SerializeToString()

@@ -8,8 +8,8 @@ from game.skin_unlock import SkinUnlock, DEFAULT_CHARACTER
 
 
 @pytest.fixture
-def unlocker():
-    s = SkinUnlock()
+def unlocker(tmp_path):
+    s = SkinUnlock(config_path=str(tmp_path / 'cfg.json'))
     assert s.is_available(), 'max_data.json missing'
     return s
 
@@ -31,15 +31,15 @@ def wrap_res(msg_id: int, method: str, res_cls, proto) -> bytes:
     return b'\x03' + struct.pack('<H', msg_id) + liqi.toProtobuf(blocks)
 
 
-def test_default_skin():
-    s = SkinUnlock()
+def test_default_skin(tmp_path):
+    s = SkinUnlock(config_path=str(tmp_path / 'cfg.json'))
     assert s._skin_for(200001) == 400101   # MajsoulMax: '40'+'01'+'01'
     assert s.characters[DEFAULT_CHARACTER] == 400101
 
 
-def test_all_default_skins_are_valid():
+def test_all_default_skins_are_valid(tmp_path):
     """全部角色的默认皮肤 ID 必须在皮肤表内，否则客户端美术资源缺失→黑屏。"""
-    s = SkinUnlock()
+    s = SkinUnlock(config_path=str(tmp_path / 'cfg.json'))
     skins = {int(x) for x in s.max_data['skin']}
     for c in s.max_data['character']:
         assert s._skin_for(int(c)) in skins, f'invalid skin for character {c}'
@@ -97,8 +97,18 @@ def test_non_target_message_untouched(unlocker):
     assert not modified and not drop and new == data
 
 
-def test_notify_account_update_dropped(unlocker):
-    """角色推送会覆盖本地解锁，应被丢弃。"""
-    buf = wrap_notify('.lq.NotifyAccountUpdate', pb.NotifyAccountUpdate())
+def test_notify_account_update_with_character_dropped(unlocker):
+    """带 character 更新的推送会覆盖本地解锁，应被丢弃。"""
+    data = pb.NotifyAccountUpdate()
+    data.update.character.skins.append(400101)   # 标记 character 字段存在
+    buf = wrap_notify('.lq.NotifyAccountUpdate', data)
     new, modified, drop = unlocker.modify(buf, False, {})
     assert drop and not modified
+
+
+def test_notify_account_update_without_character_kept(unlocker):
+    """不带 character 的账号更新（金币/任务等）必须保留，不能整包丢弃。"""
+    data = pb.NotifyAccountUpdate()   # 无 character 字段
+    buf = wrap_notify('.lq.NotifyAccountUpdate', data)
+    new, modified, drop = unlocker.modify(buf, False, {})
+    assert not drop and not modified and new == buf

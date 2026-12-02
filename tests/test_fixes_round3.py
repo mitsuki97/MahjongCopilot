@@ -95,8 +95,8 @@ def test_emoji_unlock_on():
 
 
 # ---------- 游戏内角色 charid ----------
-def test_auth_game_changes_my_charid_only():
-    s = SkinUnlock()
+def test_auth_game_changes_my_charid_only(tmp_path):
+    s = SkinUnlock(config_path=str(tmp_path / 'cfg.json'))
     s.account_id = 18691681
     d = pb.ResAuthGame()
     me = d.players.add(); me.account_id = 18691681
