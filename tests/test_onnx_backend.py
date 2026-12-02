@@ -109,7 +109,10 @@ def _make_bot(tmp_path, backend, has_onnx, monkeypatch, torch_ok=True, onnx_ok=T
             raise RuntimeError('torch boom')
         return _FakeEngine('torch')
 
-    monkeypatch.setattr(BL, 'get_engine', fake_torch)
+    # get_engine 现在是延迟导入（bot.local.bot_local 内 `from bot.local.engine import get_engine`），
+    # 所以必须 patch 到来源模块 bot.local.engine 上。
+    import bot.local.engine as EN
+    monkeypatch.setattr(EN, 'get_engine', fake_torch, raising=False)
     import bot.local.onnx_engine as OE
     monkeypatch.setattr(OE, 'get_onnx_engine', fake_onnx)
 

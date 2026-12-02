@@ -54,3 +54,15 @@ round3_hud.png
 # A-1 ONNX 导出产物（大文件，不入库；用 scripts/export_onnx.py 生成）
 models/*.onnx
 models/*.json
+
+# 运行时生成（不入库）
+skin_unlock_config.json
+static_cache/
+_sanma_work/
+fetch_sanma_data.py
+setup_and_train_3p.sh
+sanma_ids.txt
+.sanma_test_ids.txt
+.sanma_test_out/
+*.gz
+idx.txt

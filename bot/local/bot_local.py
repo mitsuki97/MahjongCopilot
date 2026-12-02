@@ -5,7 +5,9 @@ import threading
 
 from common.utils import LocalModelException
 from common.log_helper import LOGGER
-from bot.local.engine import get_engine
+# 注意：torch 引擎必须**延迟导入**（见 _create_engine_4p 的 torch 分支）。
+# 否则即使用 onnx 后端，import bot_local 也会拉起 torch（1.2GB 依赖），
+# 导致轻量打包（仅 onnxruntime）无法剥离 torch。
 from bot.bot import BotMjai, GameMode
 
 
@@ -79,8 +81,9 @@ class BotMortalLocal(BotMjai):
             except Exception as e:
                 LOGGER.warning('ONNX backend unavailable, falling back to torch: %s', e)
 
-        # torch 后端（原路径）
+        # torch 后端（原路径）。延迟导入：只有真的要用 torch 时才拉 1.2GB 依赖。
         try:
+            from bot.local.engine import get_engine
             engine = get_engine(model_file, self.device)
             self.used_backend[GameMode.MJ4P] = 'torch'
             LOGGER.info('4P engine backend: torch (%s)', model_file)

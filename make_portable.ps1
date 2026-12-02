@@ -57,6 +57,7 @@ $clean = @'
     "browser_height": 720,
     "ms_url": "https://game.maj-soul.com/1/",
     "enable_chrome_ext": false,
+    "browser_channel": "bundled",
     "mitm_port": 11018,
     "enable_mitm": true,
     "vision_root": "",
@@ -71,22 +72,32 @@ $clean = @'
     "hud_scale": 1.0,
     "hud_offset_x": 0,
     "hud_offset_y": 0,
+    "hud_panel_mode": "drag",
+    "hud_panel_positions": {},
     "fullscreen_browser": false,
     "hud_show_shanten_ukeire": true,
     "hud_show_danger": true,
     "hud_show_suit_warning": true,
     "hud_show_score": false,
+    "hud_show_winrate": true,
     "hud_data_mode": "realtime",
     "enable_replay": true,
     "enable_warning_engine": true,
     "warning_display": "radar",
+    "alert_turn": 8,
+    "enable_skin_unlock": false,
+    "skin_unlock_fast": true,
+    "skin_unlock_prewarm": true,
+    "static_cache_enabled": true,
+    "enable_emoji_unlock": false,
     "model_type": "Local",
     "model_file": "mortal_official.pth",
     "model_file_3p": "",
     "model_device": "auto",
+    "model_backend": "torch",
     "akagi_ot_url": "",
     "akagi_ot_apikey": "",
-    "mjapi_url": "https://mjai.7xcnnw11phu.eu.org",
+    "mjapi_url": "http://127.0.0.1:4001",
     "mjapi_user": "",
     "mjapi_secret": "",
     "mjapi_models": [],
@@ -103,8 +114,7 @@ $clean = @'
     "auto_retry_interval": 1.5,
     "auto_join_game": false,
     "auto_join_level": 0,
-    "auto_join_mode": "4E",
-    "alert_turn": 8
+    "auto_join_mode": "4E"
 }
 '@
 Set-Content (Join-Path $Stage 'settings.json') -Value $clean -Encoding UTF8
@@ -123,13 +133,27 @@ MahjongCopilot - 绿色便携版（模型外置）
   3. 程序会自动打开浏览器，登录雀魂网页版即可用
 
 特点:
-  - 已内置 Python 环境和 Chromium，无需联网安装
+  - 已内置 Python 环境，无需联网安装
+  - 可选系统 Edge/Chrome（设置→浏览器内核），不用额外下载浏览器
   - MITM 证书只装本机，流量只在本地代理，不上传
   - 首次运行需能联网访问雀魂
+
+可选优化:
+  - 推理后端可改 onnx（体积 1.2GB -> 54MB，速度更快）
+    先运行: .venv-test\Scripts\python.exe scripts\export_onnx.py models\mortal_official.pth
+    再在设置里把"推理后端"改成 onnx 或 auto，重启程序
+  - 全解锁功能默认关闭（设置里勾选"解锁全角色/皮肤"，需重启）
 
 注意:
   - 第三方辅助可能违反游戏服务条款，风险自负
   - 解压路径建议不含中文/空格（避免部分工具路径问题）
+
+文档:
+  AGENTS.md             AI 调试入口（红线/速查表/验证命令）
+  docs\ARCHITECTURE.md  架构、线程模型、数据流
+  docs\DEBUGGING.md     按症状排查手册
+  docs\CONFIGURATION.md 全量设置项说明
+  agent.md              装机备忘（依赖/证书踩坑）
 '@
 Set-Content (Join-Path $Stage 'README.txt') -Value $readme -Encoding UTF8
 OK "README written"
@@ -157,7 +181,13 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $archive = [System.IO.Compression.ZipFile]::OpenRead($Zip)
 $names = $archive.Entries | ForEach-Object { $_.FullName }
 $archive.Dispose()
-$required = @('main.py','run.ps1','一键运行.bat','.venv-test\Scripts\python.exe','settings.json','README.txt')
+$required = @('main.py','run.ps1','一键运行.bat',
+              '.venv-test\Scripts\python.exe','settings.json',
+              'README.txt','AGENTS.md','agent.md',
+              'docs\ARCHITECTURE.md','docs\DEBUGGING.md',
+              'docs\CONFIGURATION.md',
+              'scripts\export_onnx.py','requirements.txt',
+              'requirements-lite.txt')
 foreach ($f in $required) {
     if (-not ($names -match ([regex]::Escape($f)))) { Warn "MISSING: $f" }
 }
