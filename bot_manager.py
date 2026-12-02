@@ -2,6 +2,28 @@
 This file contains the BotManager class, which manages the bot logic, game state, and automation
 It also manages the browser and overlay display
 The BotManager class is run in a separate thread, and provide interface methods for UI
+
+职责（编排层，本项目最大的单文件）
+--------------------------------
+1. **主循环**：`_run()` → 反复 `_loop_pre_msg()` / 取 MITM 消息 / `_process_msg()` / `_loop_post_msg()`
+2. **消息分发**：`_process_msg()` 按 liqi method 分派到状态机、自动化、全解锁、牌谱
+3. **线程协调**：起 BrowserThread / MitmThread；用 `pending_mode_switch` 支持运行时切模式
+4. **HUD 驱动**：`_update_overlay*()` 组装文本 → 调 `browser.overlay_*()`（内部走 action queue）
+5. **预警/分析**：`_build_board_view()` → `WarningEngine` → `seat_threats()` → HUD
+
+⚠️ 线程边界（详见 docs/ARCHITECTURE.md §4）
+------------------------------------------
+- 本类的方法**大多运行在 BotThread**（`_run` 循环里）
+- 但 `start_browser()` / `request_mode()` / `enable_overlay()` 等由 **GUI 线程**调用
+- 因此任何"写状态供 GUI 读"的操作必须加锁：
+  - `_state_snapshot` + `_snapshot_lock`：Rust `mjai_bot.state` 的**纯数据副本**
+  - `current_warnings`：最近一次预警结果
+- **绝不**在 GUI 线程访问 `self.bot.mjai_bot.state`（Rust mutable borrow，会 panic）
+
+设计债（不要在此之上继续堆）
+---------------------------
+本类现有 44 个方法，混合了编排/HUD/预警/自动化/牌谱五类职责。
+若要重构，建议拆为 `OverlayController` / `WarningService` / `AutomationService`。
 """
 # pylint: disable=broad-exception-caught
 import time

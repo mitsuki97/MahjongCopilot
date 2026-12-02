@@ -25,7 +25,28 @@ from .game_state import GameInfo, GameState
 
 
 class Positions:
-    """ Screen coordinates constants. in 16 x 9 resolution"""
+    """ Screen coordinates constants. in 16 x 9 resolution
+
+    坐标约定（⚠️ 改了会全线错位）
+    ----------------------------
+    - 所有坐标是 **16×9 网格上的归一化值**，不是像素。
+    - 运行时由 `Automation.scaler()` 换算：`scale = executor.width / 16`，
+      即 `x_px = x * scale`、`y_px = y * scale`。
+    - 14 张手牌横向位置见 `TEHAI_X`，摸牌位额外偏移 `TRUMO_SPACE`。
+    - `GAMEOVER` / `MENUS` / `LEVELS` 等是**固定 UI 点位**，
+      依赖雀魂当前版本的界面布局；游戏改版后需重新标定。
+
+    风险
+    ----
+    1. **分辨率敏感**：坐标按 16:9 归一化，非 16:9 窗口会偏（本项目统一按 16:9 配置）。
+    2. **版本敏感**：雀魂 UI 改版后固定点位会失效，表现为"点了没反应"。
+    3. 若自动化点错位置，可能是窗口非全屏或 DPI 缩放非 100%。
+
+    校验方法
+    --------
+    `Automation.can_automate()` 会检查 UiState；
+    调试时可打印 `scaler()` 与目标像素坐标，与截图比对。
+    """
     TEHAI_X = [
         2.23125,    3.021875,   3.8125,     4.603125,   5.39375,    6.184375,   6.975,
         7.765625,   8.55625,    9.346875,   10.1375,    10.928125,  11.71875,   12.509375]

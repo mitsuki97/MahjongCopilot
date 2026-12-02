@@ -1,6 +1,40 @@
 """ Game State Module for Majsoul
 This module processes Majsoul game state and take liqi messages as inputs,
 and interfaces with AI bot to generate reactions.
+
+职责（**liqi 语义 → mjai 语义的翻译层**）
+--------------------------------------
+雀魂的 liqi 协议与 mjai 协议不是一回事，本模块负责双向翻译：
+
+    liqi dict  ──(ms_* 方法)──►  mjai JSON 事件  ──►  Bot.react()
+                                      │
+                                      └──►  reaction（mjai 动作）──► 上层转成点击
+
+核心成员：
+
+- `KyokuState`：单局状态容器（手牌/牌河/副露/立直/宝牌/巡目/庄家 `oya`）
+  每局开始由 `ms_new_round()` 重建。
+- `GameState`：会话级状态 + 消息分派入口 `input(liqi_msg)`
+  - `ms_auth_game` / `ms_sync_game`：对局开始与断线重连
+  - `ms_new_round`：新一局（含 `oya`/`bakaze`/`jikaze` 计算）
+  - `ms_action_prototype`：**对局主流程**，处理摸牌/打牌/副露/立直等
+  - `ms_end_kyoku` / `ms_game_end_results`：局终与终局结算
+
+关键不变量
+----------
+1. `self.seat` 由 `ms_auth_game` 从 `seatList` 中按 `account_id` 定位，
+   找不到时降级为 0（继续跑但不保证正确）。
+2. `self.kyoku_state.oya` = 庄家座位号，来自 `liqi_data['ju']`；
+   `relative_seat()` / `wind_of()` 依赖它计算相对方位（预警功能用）。
+3. `mjai_pending_input_msgs` 是待投喂 bot 的消息队列；
+   `_react_all()` 消费它。无 operation 时提前 return **必须清空队列**，
+   否则消息积压会导致后续乱序（历史 bug）。
+
+常见故障
+--------
+- 推荐牌错位/不更新：查 `mjai_pending_input_msgs` 是否积压
+- 方位显示错误：查 `oya` 是否正确写入（`ms_new_round`）
+- 断线重连后状态错乱：`ms_sync_game` 会重放历史动作，注意顺序
 """
 import time
 

@@ -1,5 +1,34 @@
 """ Capture websocket data and parse MajSoul data into readable json
 # Ref: https://github.com/747929791/majsoul_wrapper
+
+职责
+----
+雀魂 WebSocket 协议层的唯一解析入口。把 mitm 抓到的二进制帧转成 Python dict，
+供 `game/game_state.py` 消费。
+
+协议帧格式（首字节 = 消息类型，见 `MsgType`）：
+    NOTIFY = 0x01  服务端推送   → 0x01 + BaseMessage protobuf（无 msg_id）
+    REQ    = 0x02  客户端请求   → 0x02 + msg_id(uint16 小端) + BaseMessage
+    RES    = 0x03  服务端响应   → 0x03 + msg_id(uint16 小端) + BaseMessage
+
+`BaseMessage` 不走 protobuf 生成码，而是手工解析（`fromProtobuf` / `toProtobuf`），
+因为它的结构极简：`[{id:1, data: b'.lq.Service.Method'}, {id:2, data: <payload>}]`。
+
+不变量
+------
+1. `LiqiProto.res_type` 维护 `msg_id -> (method_name, response_proto_class)` 映射。
+   必须 **按到达顺序** parse：REQ 时登记，RES 时取出并 pop。
+   乱序或跳过会丢失映射，导致该响应解析失败（返回 None）。
+2. 遇到未知 RPC（新版本客户端引入）时，`res_type[msg_id] = (None, None)` 作为哨兵，
+   后续配对的 RES 会被静默跳过，而不是抛异常。
+3. `decode()` / `encode()` 是针对部分载荷（如 `ActionPrototype.data`）的 XOR 混淆，
+   互为逆运算。
+
+常见故障
+--------
+- 日志出现 "Lobby msg(suppressed)" 属正常（登录期的冗余消息被主动忽略）。
+- 解析返回 None 且无异常：多半是该消息类型不在 `liqi.json` 里（版本不匹配）。
+- 改动 `liqi_proto/liqi.proto` 后必须重新生成 `liqi_pb2.py`，否则字段对不上。
 """
 
 import json

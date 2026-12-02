@@ -41,6 +41,48 @@ Features:
 4. 安装 Playwright + Chromium
 5. 主程序入口: main.py
 
+### 开发与测试 / Development & Testing
+
+> **AI 助手请先读 [`AGENTS.md`](AGENTS.md)**，再读 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)。
+
+```bash
+# 安装依赖（完整版，含 torch）
+.venv-test/Scripts/python.exe -m pip install -r requirements.txt
+
+# 轻量版（用 ONNX 推理，不含 torch，体积从 ~1.2GB 降到 ~54MB）
+.venv-test/Scripts/python.exe -m pip install -r requirements-lite.txt
+
+# 安装浏览器内核
+set PLAYWRIGHT_BROWSERS_PATH=0
+.venv-test/Scripts/python.exe -m playwright install chromium
+
+# 跑测试（当前基线：134 passed）
+.venv-test/Scripts/python.exe -m pytest tests/ -q
+
+# 语法检查
+.venv-test/Scripts/python.exe -m py_compile <file.py>
+```
+
+### 文档索引 / Documentation
+
+| 文档 | 内容 |
+|---|---|
+| [`AGENTS.md`](AGENTS.md) | **AI 调试入口**：硬约束、错误速查表、验证命令 |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | 分层、线程模型、数据流、协议、双推理后端 |
+| [`docs/DEBUGGING.md`](docs/DEBUGGING.md) | 按症状排查手册 |
+| [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) | 全量设置项与生效时机 |
+| [`agent.md`](agent.md) | 装机备忘（依赖/证书踩坑记录） |
+
+### 可选：ONNX 推理后端（体积优化）
+
+```bash
+# 导出（需 torch + onnx==1.16.2）
+.venv-test/Scripts/python.exe scripts/export_onnx.py models/mortal_official.pth
+
+# 然后在设置里把「推理后端」改为 onnx（或 auto），重启程序
+# 实测：一致率 100%，体积 125MB→42MB，推理快约 2 倍
+```
+
 ### To Develope
 
 1. Clone the repo

@@ -1,4 +1,42 @@
-""" Game Broswer class for controlling maj-soul web client operations"""
+""" Game Broswer class for controlling maj-soul web client operations
+
+模块职责
+--------
+用 Playwright 驱动 Chromium/系统浏览器打开雀魂网页版，并提供：
+  1. 浏览器生命周期（启动/停止/重启）
+  2. HUD 叠加层（canvas 注入 + 拖动把手 + 详情浮层）
+  3. 鼠标/键盘/滚轮事件投递（供 automation 使用）
+  4. 截图（供视觉方案或调试）
+
+⚠️ 线程铁律（本项目最容易踩的坑）
+--------------------------------
+**只有 BrowserThread 可以碰 `self.page`。其他任何线程直接调用
+`page.evaluate()` / `page.click()` 都会异常或静默失败。**
+
+所有跨线程操作必须走 `_action_queue`：
+::
+
+    # 任意线程（GUI / BotThread）
+    self.browser.overlay_update_guidance(...)        # 公开方法内部封装
+        └─ self._action_queue.put(lambda: self._action_xxx(...))
+              └─ BrowserThread 主循环 action() 执行
+
+本文件中 `_action_queue` 出现 20+ 次，全部遵循此单向投递模式。
+
+启动失败的处理
+--------------
+`start()` 只负责起线程，实际结果写到 `self.last_error`（供 GUI 展示），
+因为 Playwright 的异常发生在 BrowserThread 内，无法同步冒泡。
+因此调用方需轮询 `is_page_normal()` / `get_last_error()`。
+
+常见故障
+--------
+- HUD 不显示：先查日志 `pageerror`（JS 报错）；再查 `is_overlay_working()`
+- HUD 挡打牌：canvas 必须 `pointerEvents='none'`（拖动手柄是独立小 DOM）
+- 全屏窗口很小：不能用 `--kiosk`，必须 `--window-size` + `viewport`
+- 系统 Edge 起不来：CDP 版本跨度过大，`channel_fallback_order` 会自动回退 bundled
+- 鼠标动作卡住：`ACTION_WAIT_TIMEOUT`（10s）超时保护，见 `_wait_action`
+"""
 import logging
 import time
 import threading
@@ -50,6 +88,10 @@ class GameBrowser:
         self.width = width
         self.height = height
         self.st = setting
+        # ⚠️ 跨线程操作 page 的**唯一合法通道**。
+        # 任意线程（GUI/BotThread）都只能 put 一个无参 lambda，
+        # 由 BrowserThread 在 `_run_browser_and_action_queue` 的主循环里执行。
+        # 直接调用 `self.page.xxx()` 会因 Playwright sync API 的线程绑定而失败。
         self._action_queue = queue.Queue()       # thread safe queue for actions
         self._stop_event = threading.Event()    # set this event to stop processing actions
         self._browser_thread = None

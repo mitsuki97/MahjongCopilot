@@ -1,4 +1,35 @@
-""" Mitm proxy server for intercepting data to/from the game server"""
+""" Mitm proxy server for intercepting data to/from the game server
+
+模块职责
+--------
+1. `WSDataInterceptor`：mitmproxy addon，拦截 WS 消息 → 改包（可选）→ 入队 / 录制
+2. `MitmController`：管理 mitmproxy 的启动/停止与线程（asyncio 事件循环）
+
+数据流向（单条对局消息）::
+
+    Playwright 浏览器 ⇄ mitmproxy ⇄ 雀魂服务器
+                          │
+                          ├─ websocket_message()  ← 本模块入口
+                          │    ├─ _apply_skin_unlock()   改包（转发前）
+                          │    ├─ message_queue.put()    交给 BotThread
+                          │    └─ _auto_record_msg()     旁路录制
+                          └─ request()/response()
+                               ├─ _serve_from_cache()   静态资源命中磁盘缓存
+                               └─ _remember_resource_url() 记录 URL 供预热
+
+关键约束
+--------
+- 本模块运行在 **MitmThread**，不是 BotThread、不是 GUI 线程。
+  跨线程只通过 `message_queue`（线程安全 Queue）通信。
+- 证书首次安装需管理员权限，装好后普通权限可用。
+- 代理端口默认由 `settings.mitm_port` 指定（注意 `run.ps1` 里统一用 11018）。
+
+常见故障
+--------
+- "证书未安装 / 主进程发生错误" → 用管理员启动一次
+- 浏览器连不上游戏 → 查 `MitmController.proxy_str` 与端口占用
+- 静态资源重复下载 → 查 `static_cache/` 是否可写
+"""
 import threading
 import asyncio
 import queue
@@ -30,7 +61,32 @@ class WSMessage:
     type:int = WsType.MESSAGE
 
 class WSDataInterceptor:
-    """ mitm websocket addon that intercepts data"""
+    """ mitm websocket addon that intercepts data
+
+    职责
+    ----
+    运行在 **MitmThread**（mitmproxy 的 asyncio 事件循环）里，负责：
+      1. 校验域名白名单（非白名单 WS 直接 kill）
+      2. 【可选】转发前改包（`_apply_skin_unlock`，全解锁功能）
+      3. 把 WSMessage 塞进 `message_queue` 供 BotThread 消费
+      4. 旁路录制牌谱（`_auto_record_msg`，失败绝不影响转发）
+      5. 记录静态资源 URL（供下次启动预热缓存）
+
+    不变量
+    ------
+    1. **改包必须在 `message_queue.put()` 之前**：队列里的内容就是客户端将收到的内容。
+    2. 录制/预热/改包三者的异常全部吞掉并降级——**任何旁路失败都不能阻断主流程转发**。
+    3. `_liqi_proto` 是独立实例，**不与 bot_manager 的解析器共享**，
+       否则并发 parse 会破坏 `res_type` 映射。
+
+    常见故障
+    --------
+    - 全解锁不生效：`skin_unlock_enabled` 未置 True，或 `skin_unlock` 未注入
+      （见 `bot_manager.__init__`）。改设置后**必须重启程序**。
+    - 改包后客户端行为异常：查 `LOGGER.debug('skin unlock apply failed: ...')`
+      （默认 DEBUG 级别，日志里能搜到）。
+    - 静态缓存命中率低：查 `browser_data/prewarm_urls.json` 是否有内容。
+    """
 
     def __init__(self, allowed_domains:list=None):
         """ pass flow_message_dict for storing intercepted flow data
