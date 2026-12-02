@@ -31,6 +31,8 @@ class Settings:
         self.browser_height:int = self._get_value("browser_height", 720, lambda x: 0 < x < 19999)
         self.ms_url:str = self._get_value("ms_url", "https://game.maj-soul.com/1/",self.valid_url)
         self.enable_chrome_ext:bool = self._get_value("enable_chrome_ext", False, self.valid_bool)
+        # 浏览器内核：bundled=Playwright 自带 Chromium（默认）/ msedge / chrome / auto
+        self.browser_channel:str = self._get_value("browser_channel", "bundled", self.valid_browser_channel)
         self.mitm_port:int = self._get_value("mitm_port", 10999, self.valid_mitm_port)
         # MITM 总开关：开=用 MahjongCopilot(MITM 抓包)；关=不启 MITM，自动拉起 MahjongVision(纯视觉)
         self.enable_mitm:bool = self._get_value("enable_mitm", True, self.valid_bool)
@@ -203,6 +205,10 @@ class Settings:
 
     def valid_hud_panel_mode(self, value:str) -> bool:
         return value in ('drag', 'static')
+
+    def valid_browser_channel(self, value:str) -> bool:
+        """ 浏览器内核：bundled(自带Chromium) / msedge(系统Edge) / chrome(系统Chrome) / auto """
+        return value in ('bundled', 'msedge', 'chrome', 'auto')
 
     def valid_model_device(self, value:str) -> bool:
         """ return True if value is a supported model device"""

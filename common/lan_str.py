@@ -77,6 +77,9 @@ class LanStr:
     HUD_OPACITY = "HUD Opacity"
     HUD_SCALE = "HUD Size"
     FULLSCREEN_BROWSER = "Fullscreen Browser"
+    BROWSER_CHANNEL = "Browser engine"
+    BROWSER_CHANNEL_OPTIONS = ["Bundled Chromium", "System Edge", "System Chrome", "Auto"]
+    BROWSER_CHANNEL_TIP = "Restart required. Falls back to bundled Chromium if unavailable."
     HUD_STYLE_OPTIONS = ["Card (top-right)", "Side bar (left)", "Pill (bottom)"]
     HUD_THEME_OPTIONS = ["Jade green", "Azure blue", "Sakura pink", "Gold", "Mono gray"]
     HUD_RESTART_TIP = "HUD style/theme apply after restarting the browser"
@@ -250,6 +253,9 @@ class LanStrZHS(LanStr):
     HUD_OPACITY = "HUD 不透明度"
     HUD_SCALE = "HUD 大小"
     FULLSCREEN_BROWSER = "浏览器全屏"
+    BROWSER_CHANNEL = "浏览器内核"
+    BROWSER_CHANNEL_OPTIONS = ["自带 Chromium", "系统 Edge", "系统 Chrome", "自动"]
+    BROWSER_CHANNEL_TIP = "切换后需重启；系统浏览器不可用时自动回退自带 Chromium"
     HUD_STYLE_OPTIONS = ["悬浮玻璃卡 (右上)", "侧翼玻璃栏 (左侧)", "底部胶囊 (极简)"]
     HUD_THEME_OPTIONS = ["翡翠绿", "天青蓝", "樱花粉", "暗金", "素灰"]
     HUD_RESTART_TIP = "HUD 样式/主题在重启浏览器后生效"

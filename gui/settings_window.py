@@ -118,8 +118,22 @@ class SettingsWindow(tk.Toplevel):
             text=self.st.lan().ENABLE_CHROME_EXT, width=std_wid+1)
         auto_launch_entry.grid(row=cur_row, column=3, **args_entry)
         
-        # MITM 总开关（开=Copilot MITM；关=拉起 MahjongVision）
+        # 浏览器内核选择（自带 Chromium / 系统 Edge / 系统 Chrome / 自动）
         cur_row += 1
+        _label = ttk.Label(main_frame, text=self.st.lan().BROWSER_CHANNEL)
+        _label.grid(row=cur_row, column=0, **args_label)
+        bc_opts = self.st.lan().BROWSER_CHANNEL_OPTIONS
+        bc_keys = ('bundled', 'msedge', 'chrome', 'auto')
+        bc_idx = bc_keys.index(self.st.browser_channel) if self.st.browser_channel in bc_keys else 0
+        self.browser_channel_var = tk.StringVar(value=bc_opts[bc_idx])
+        ttk.Combobox(main_frame, textvariable=self.browser_channel_var, values=bc_opts,
+                     state="readonly", width=std_wid).grid(row=cur_row, column=1, **args_entry)
+        ttk.Label(main_frame, text=self.st.lan().BROWSER_CHANNEL_TIP,
+                  foreground="#888888", width=std_wid*2).grid(
+            row=cur_row, column=2, columnspan=2, **args_entry)
+        
+        cur_row += 1
+        # MITM 总开关（开=Copilot MITM；关=拉起 MahjongVision）
         self.enable_mitm_var = tk.BooleanVar(value=self.st.enable_mitm)
         ttk.Checkbutton(main_frame, variable=self.enable_mitm_var,
                         text=self.st.lan().ENABLE_MITM,
@@ -610,6 +624,11 @@ class SettingsWindow(tk.Toplevel):
         self.st.browser_height = height_new
         self.st.ms_url = ms_url_new
         self.st.enable_chrome_ext = self.enable_extension_var.get()
+        _bc_keys = ('bundled', 'msedge', 'chrome', 'auto')
+        _bc_opts = self.st.lan().BROWSER_CHANNEL_OPTIONS
+        _bc_sel = self.browser_channel_var.get()
+        self.st.browser_channel = (_bc_keys[_bc_opts.index(_bc_sel)]
+                                   if _bc_sel in _bc_opts else 'bundled')
         self.st.mitm_port = mitm_port_new
         self.st.enable_mitm = self.enable_mitm_var.get()
         self.st.vision_root = self.vision_root_var.get().strip()

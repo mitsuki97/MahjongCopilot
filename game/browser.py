@@ -18,6 +18,28 @@ from . import hud_style
 # or an action raises before setting its finish event.
 ACTION_WAIT_TIMEOUT = 10.0
 
+# 浏览器内核 fallback 顺序：按顺序尝试，第一个成功的即使用。
+# 'bundled' = Playwright 自带 Chromium（不含 channel 参数）
+CHANNEL_FALLBACK = {
+    'bundled': ['bundled'],
+    'msedge': ['msedge', 'bundled'],
+    'chrome': ['chrome', 'bundled'],
+    'auto': ['msedge', 'chrome', 'bundled'],
+}
+
+
+def channel_fallback_order(channel: str) -> list:
+    """返回给定设置下的浏览器尝试顺序。未知值回退到 bundled。
+
+    >>> channel_fallback_order('msedge')
+    ['msedge', 'bundled']
+    >>> channel_fallback_order('auto')
+    ['msedge', 'chrome', 'bundled']
+    >>> channel_fallback_order('whatever')
+    ['bundled']
+    """
+    return list(CHANNEL_FALLBACK.get(channel, ['bundled']))
+
 class GameBrowser:
     """ Wrapper for Playwright browser controlling maj-soul operations
     Browser runs in a thread, and actions are queued to be processed by the thread"""
@@ -68,13 +90,14 @@ class GameBrowser:
         except Exception:
             pass
 
-    def start(self, url:str, proxy:str=None, width:int=None, height:int=None, enable_chrome_ext:bool=False, fullscreen:bool=False):
+    def start(self, url:str, proxy:str=None, width:int=None, height:int=None, enable_chrome_ext:bool=False, fullscreen:bool=False, channel:str='bundled'):
         """ Launch the browser in a thread, and start processing action queue
         params:
             url(str): url of the page to open upon browser launch
             proxy(str): proxy server to use. e.g. http://1.2.3.4:555"
             width, height: viewport width and height
             enable_ext: True to enable chrome extensions
+            channel(str): browser engine: 'bundled' | 'msedge' | 'chrome' | 'auto'
         """
         # using thread here to avoid playwright sync api not usable in async context (textual) issue
         if self.is_running():
@@ -89,13 +112,13 @@ class GameBrowser:
         self.last_error = None      # clear previous error on (re)start
         self._browser_thread = threading.Thread(
             target=self._run_browser_and_action_queue,
-            args=(url, proxy, enable_chrome_ext, fullscreen),
+            args=(url, proxy, enable_chrome_ext, fullscreen, channel),
             name="BrowserThread",
             daemon=True)
         self._browser_thread.start()
 
 
-    def _run_browser_and_action_queue(self, url:str, proxy:str, enable_chrome_ext:bool=False, fullscreen:bool=False):
+    def _run_browser_and_action_queue(self, url:str, proxy:str, enable_chrome_ext:bool=False, fullscreen:bool=False, channel:str='bundled'):
         """ run browser and keep processing action queue (blocking)"""
         
         if proxy:
@@ -126,37 +149,46 @@ class GameBrowser:
             common_args += [f"--window-size={self.width},{self.height}",
                             "--window-position=0,0"]
         viewport = {'width': self.width, 'height': self.height}
-        with sync_playwright() as playwright:
+
+        # 按 channel 进行尝试，失败自动回退（bundled 兜底）
+        order = channel_fallback_order(channel)
+        LOGGER.info('Browser channel setting=%s, attempt order=%s', channel, order)
+
+        def _launch(ch: str):
+            """用指定 channel 启动 persistent context。'bundled' 不传 channel。"""
+            kwargs = dict(
+                # 不同内核用独立 profile 目录，避免回退时被前一次占用/污染
+                user_data_dir=utils.sub_folder(Folder.BROWSER_DATA) if ch == 'bundled'
+                              else utils.sub_folder(os.path.join(Folder.BROWSER_DATA, f'profile_{ch}')),
+                headless=False,
+                viewport=viewport,
+                proxy=proxy_object,
+                ignore_default_args=["--enable-automation"],
+            )
+            if ch != 'bundled':
+                kwargs['channel'] = ch
             if enable_chrome_ext:
-                try:
-                    chromium = playwright.chromium
-                    self.context = chromium.launch_persistent_context(
-                        user_data_dir=utils.sub_folder(Folder.BROWSER_DATA),
-                        headless=False,
-                        viewport=viewport,
-                        proxy=proxy_object,
-                        ignore_default_args=["--enable-automation"],
-                        args=common_args + [disable_extensions_except_args, load_extension_args]
-                    )
-                except Exception as e:
-                    self.last_error = str(e)
-                    LOGGER.error('Error launching the browser: %s', e, exc_info=True)
-                    return
+                kwargs['args'] = common_args + [disable_extensions_except_args, load_extension_args]
             else:
+                kwargs['args'] = common_args
+            return playwright.chromium.launch_persistent_context(**kwargs)
+
+        self.context = None
+        used_channel = None
+        with sync_playwright() as playwright:
+            for ch in order:
                 try:
-                    chromium = playwright.chromium
-                    self.context = chromium.launch_persistent_context(
-                        user_data_dir=utils.sub_folder(Folder.BROWSER_DATA),
-                        headless=False,
-                        viewport=viewport,
-                        proxy=proxy_object,
-                        ignore_default_args=["--enable-automation"],
-                        args=common_args
-                    )
+                    self.context = _launch(ch)
+                    used_channel = ch
+                    LOGGER.info('Browser launched with channel=%s', ch)
+                    break
                 except Exception as e:
-                    self.last_error = str(e)
-                    LOGGER.error('Error launching the browser: %s', e, exc_info=True)
-                    return
+                    self.last_error = f'{ch}: {e}'
+                    LOGGER.warning('Browser launch failed for channel=%s: %s', ch, e)
+            if self.context is None:
+                LOGGER.error('All browser channels failed (%s). Last error: %s',
+                             order, self.last_error)
+                return
 
             try:
                 self.page = self.context.new_page()
