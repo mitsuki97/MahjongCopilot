@@ -466,7 +466,12 @@ class SkinUnlock:
             existing.add(iid)
             it = bag.items.add(); it.item_id = iid; it.stack = 1
         if self.fast_mode:
-            # 快速模式：只补默认加载图（不塞 487 物品 + 269 图）
+            # 快速模式：**保留全部 item（装扮/牌背/立直棒等必需，否则装扮界面
+            # 空空如也、无法切换）**，只砍掉体积大的加载图（loading_image，
+            # 每张都是大图，是首次进游戏慢的主因）。
+            for iid in self.max_data.get('item', []):
+                add_once(iid)
+            # 加载图只给前 3 张作代表
             for iid in self.max_data.get('loading_image', [])[:3]:
                 add_once(iid)
         else:
@@ -553,8 +558,40 @@ class SkinUnlock:
         aid = getattr(p, 'account_id', None)
         return self.account_id is not None and aid is not None and aid == self.account_id
 
+    def _fill_player_views(self, p):
+        """把已保存的装扮槽位填进对局内的玩家对象（`PlayerGameInfo.views`）。
+
+        对局界面（牌背/桌布/立直棒/手牌样式等）读的是这里的 views，
+        而不是大厅的 `all_common_views`。不填的话大厅换了装扮、进对局仍是旧的。
+        """
+        if not hasattr(p, 'views'):
+            return
+        if not self.views:
+            return
+        # 取当前使用页的槽位
+        saved = None
+        for v in self.views:
+            if isinstance(v, dict) and v.get('index') == self.views_index:
+                saved = v
+                break
+        if not saved or not saved.get('slots'):
+            return
+        try:
+            p.ClearField('views')
+            for s in saved['slots']:
+                vs = p.views.add()
+                vs.slot = int(s.get('slot', 0))
+                vs.item_id = int(s.get('item_id', 0))
+                vs.type = int(s.get('type', 0))
+                try:
+                    vs.item_id_list.extend([int(x) for x in s.get('item_id_list', [])])
+                except Exception:
+                    pass
+        except Exception as e:
+            LOGGER.debug('fill player views failed: %s', e)
+
     def _unlock_players(self, method: str, payload: bytes, blocks) -> bool:
-        """对局/房间内玩家：满级好感度 + 自己的皮肤。"""
+        """对局/房间内玩家：满级好感度 + 自己的皮肤/装扮。"""
         try:
             if method == '.lq.FastTest.authGame':
                 d = pb.ResAuthGame.FromString(payload)
@@ -567,6 +604,8 @@ class SkinUnlock:
                         if hasattr(p, 'character'):
                             self._fill_character(p.character, self.character)
                         p.avatar_id = self._skin_for(self.character)
+                        # 对局内装扮（牌背/桌布/手牌样式等）
+                        self._fill_player_views(p)
                     else:
                         # 其他玩家只补满级好感度，不动 charid
                         if hasattr(p, 'character'):
@@ -581,6 +620,7 @@ class SkinUnlock:
                         if hasattr(p, 'character'):
                             self._fill_character(p.character, self.character)
                         p.avatar_id = self._skin_for(self.character)
+                        self._fill_player_views(p)
                     elif hasattr(p, 'character'):
                         self._fill_character(p.character, getattr(p.character, 'charid', 200001), set_skin=False)
             elif method == '.lq.Lobby.fetchRoom':
@@ -590,6 +630,7 @@ class SkinUnlock:
                         if hasattr(p, 'character'):
                             self._fill_character(p.character, self.character)
                         p.avatar_id = self._skin_for(self.character)
+                        self._fill_player_views(p)
                     elif hasattr(p, 'character'):
                         self._fill_character(p.character, getattr(p.character, 'charid', 200001), set_skin=False)
             else:

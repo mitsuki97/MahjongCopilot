@@ -70,12 +70,28 @@ def test_fast_mode_fewer_skins():
 
 
 def test_fast_mode_fewer_bag_items():
+    """快速模式：保留全部装扮物品(item)，只砍加载图(loading_image)。
+
+    历史 bug：早期版本连 item 一起砍，导致装扮界面空空如也、无法切换。
+    """
     full = SkinUnlock(fast_mode=False)
     fast = SkinUnlock(fast_mode=True)
     bag_full = pb.ResBagInfo(); bag_fast = pb.ResBagInfo()
     full._unlock_bag(bag_full.bag); fast._unlock_bag(bag_fast.bag)
-    assert len(bag_full.bag.items) >= 700
-    assert len(bag_fast.bag.items) <= 5
+
+    item_ids = {int(x) for x in fast.max_data['item']}
+    loading_ids = {int(x) for x in fast.max_data['loading_image']}
+    fast_ids = {it.item_id for it in bag_fast.bag.items}
+    full_ids = {it.item_id for it in bag_full.bag.items}
+
+    # 装扮物品必须全在（否则装扮界面无法使用）
+    assert item_ids.issubset(fast_ids), 'fast mode must keep ALL item ids'
+    # 加载图被裁减
+    assert len(fast_ids & loading_ids) <= 5
+    # 全量模式两者都有
+    assert item_ids.issubset(full_ids) and loading_ids.issubset(full_ids)
+    # 快速模式确实更少
+    assert len(fast_ids) < len(full_ids)
 
 
 # ---------- 表情 ----------

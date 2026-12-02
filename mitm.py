@@ -138,9 +138,14 @@ class WSDataInterceptor:
         content = msg.content
         if not content:
             return
+        # 非 liqi 流量（如浏览器遥测/同步 WS）首字节不是合法 MsgType，
+        # 直接跳过，避免刷 "123 is not a valid MsgType" 日志噪声。
         try:
             import liqi as _liqi
             mtype = _liqi.MsgType(content[0])
+        except (ValueError, TypeError):
+            return
+        try:
             # REQ：记录 msg_id -> (method, res_cls) 供后续 RES 使用；并交给解锁器改包
             if mtype == _liqi.MsgType.REQ and msg.from_client:
                 blocks = _liqi.fromProtobuf(content[3:])

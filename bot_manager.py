@@ -557,6 +557,12 @@ class BotManager:
             # 'Error: Route' warnings and, worse, RES frames with empty method can
             # desync the parser's res_type map. Filter before parsing.
             content = msg.content
+            # 非 liqi 流量（浏览器遥测/同步 WS，首字节不是合法 MsgType）直接跳过，
+            # 避免刷 "Failed to parse liqi msg ... 123 is not a valid MsgType"。
+            if isinstance(content, bytes) and content and content[0] not in (
+                    liqi.MsgType.NOTIFY.value, liqi.MsgType.REQ.value,
+                    liqi.MsgType.RES.value):
+                return
             if isinstance(content, bytes) and len(content) >= 3:
                 # REQ/RES carry a 2-byte little-endian msg id at buf[1:3].
                 # msg ids are per-flow, so key by (flow_id, msg_id).
@@ -638,6 +644,12 @@ class BotManager:
                 # Game Flow Message (in-Game message)
                 # Feed msg to game_state for processing with AI bot
                 LOGGER.debug('Game msg: %s', str(liqimsg))
+                # 对局已结束（game_state 被清空）后仍可能收到 terminateGame 的
+                # 残余消息，直接忽略，避免 AttributeError('NoneType' has no 'input')。
+                if self.game_state is None:
+                    LOGGER.debug('Game state already cleared, ignoring late msg: %s',
+                                 liqimsg.get('method'))
+                    return
                 try:
                     reaction = self.game_state.input(liqimsg)
                 except Exception as e:

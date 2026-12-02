@@ -194,3 +194,29 @@ def test_fetch_all_common_views_preserves_list():
     assert out.use == 3
     assert len(out.views) == 1                       # 服务端列表保留
     assert out.views[0].values[0].item_id == 888888
+
+
+def test_auth_game_fills_player_views():
+    """对局内装扮：必须把保存的 views 填进 PlayerGameInfo.views，
+    否则大厅换了装扮、进对局仍显示旧的（用户实测报的问题）。"""
+    s = SkinUnlock()
+    s.account_id = 999
+    s.views = [{'index': 0, 'slots': [
+        {'slot': 5, 'item_id': 888888, 'type': 1, 'item_id_list': [111]}]}]
+    s.views_index = 0
+
+    d = pb.ResAuthGame()
+    me = d.players.add(); me.account_id = 999
+    other = d.players.add(); other.account_id = 111
+    blocks = [{'id': 1, 'type': 'string', 'data': b''},
+              {'id': 2, 'type': 'string', 'data': d.SerializeToString()}]
+    s._unlock_players('.lq.FastTest.authGame', d.SerializeToString(), blocks)
+
+    out = pb.ResAuthGame.FromString(blocks[1]['data'])
+    # 我：views 被填充
+    assert len(out.players[0].views) == 1
+    assert out.players[0].views[0].slot == 5
+    assert out.players[0].views[0].item_id == 888888
+    assert list(out.players[0].views[0].item_id_list) == [111]
+    # 对手：views 不动
+    assert len(out.players[1].views) == 0
