@@ -83,7 +83,7 @@ core  ──────不依赖────►  gui/
 
 **唯一例外**：`main.py` 里 `from gui.main_gui import MainGUI`（程序入口）。
 
-> 这意味着**换 UI 技术不需要改核心一行**（详见 `architecture_assessment_2026-12-02.md` 路线 B）。
+> 这意味着**换 UI 技术不需要改核心一行**（详见 `docs/archive/architecture_assessment_2026-12-02.md` 路线 B）。
 
 ---
 
