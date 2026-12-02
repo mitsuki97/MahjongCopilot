@@ -200,6 +200,20 @@ class SettingsWindow(tk.Toplevel):
             values=['auto', 'cpu', 'cuda'], state='readonly', width=std_wid)
         select_device.grid(row=cur_row, column=3, **args_entry)
 
+        # 推理后端（torch / onnx / auto）
+        cur_row += 1
+        _label = ttk.Label(main_frame, text=self.st.lan().MODEL_BACKEND)
+        _label.grid(row=cur_row, column=0, **args_label)
+        _mb_keys = ('torch', 'onnx', 'auto')
+        _mb_opts = self.st.lan().MODEL_BACKEND_OPTIONS
+        _mb_idx = _mb_keys.index(self.st.model_backend) if self.st.model_backend in _mb_keys else 0
+        self.model_backend_var = tk.StringVar(value=_mb_opts[_mb_idx])
+        ttk.Combobox(main_frame, textvariable=self.model_backend_var, values=_mb_opts,
+                     state='readonly', width=std_wid).grid(row=cur_row, column=1, **args_entry)
+        ttk.Label(main_frame, text=self.st.lan().MODEL_BACKEND_TIP,
+                  foreground='#888888', width=std_wid*2).grid(
+            row=cur_row, column=2, columnspan=2, **args_entry)
+
         # Select Model File
         model_files = [""] + list_children(Folder.MODEL)
         cur_row += 1
@@ -586,6 +600,11 @@ class SettingsWindow(tk.Toplevel):
         model_device_new = self.model_device_var.get()
         if model_device_new not in ('auto', 'cpu', 'cuda'):
             model_device_new = 'auto'
+        _mb_keys2 = ('torch', 'onnx', 'auto')
+        _mb_opts2 = self.st.lan().MODEL_BACKEND_OPTIONS
+        _mb_sel2 = self.model_backend_var.get()
+        model_backend_new = (_mb_keys2[_mb_opts2.index(_mb_sel2)]
+                             if _mb_sel2 in _mb_opts2 else 'torch')
         model_file_new = self.model_file_var.get()
         mode_file_3p_new = self.model_file_3p_var.get()
         akagi_url_new = self.akagiot_url_var.get()
@@ -638,6 +657,7 @@ class SettingsWindow(tk.Toplevel):
         
         self.st.model_type = model_type_new
         self.st.model_device = model_device_new
+        self.st.model_backend = model_backend_new
         self.st.model_file = model_file_new
         self.st.model_file_3p = mode_file_3p_new
         self.st.akagi_ot_url = akagi_url_new

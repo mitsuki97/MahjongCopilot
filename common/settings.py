@@ -83,6 +83,8 @@ class Settings:
         self.model_file_3p:str = self._get_value("model_file_3p", "mortal_3p.pth")
         # 'auto' keeps the legacy behaviour: use CUDA when available, else CPU.
         self.model_device:str = self._get_value("model_device", "auto", self.valid_model_device)
+        # 推理后端：torch(默认) / onnx / auto（auto=有 .onnx 就用 onnx，否则 torch）
+        self.model_backend:str = self._get_value("model_backend", "torch", self.valid_model_backend)
         # akagi ot model
         self.akagi_ot_url:str = self._get_value("akagi_ot_url", "")
         self.akagi_ot_apikey:str = self._get_value("akagi_ot_apikey", "")
@@ -213,6 +215,10 @@ class Settings:
     def valid_model_device(self, value:str) -> bool:
         """ return True if value is a supported model device"""
         return value in ('auto', 'cpu', 'cuda')
+
+    def valid_model_backend(self, value:str) -> bool:
+        """ 推理后端：torch / onnx / auto """
+        return value in ('torch', 'onnx', 'auto')
         
     def valid_username(self, username:str) -> bool:
         """ return true if username valid"""

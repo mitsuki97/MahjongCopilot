@@ -23,7 +23,9 @@ def get_bot(settings:Settings) -> Bot:
             }
             # getattr keeps compatibility with older Settings objects that
             # predate the model_device field; 'auto' preserves old behaviour.
-            bot = BotMortalLocal(model_files, device=getattr(settings, 'model_device', 'auto'))
+            bot = BotMortalLocal(model_files,
+                                 device=getattr(settings, 'model_device', 'auto'),
+                                 backend=getattr(settings, 'model_backend', 'torch'))
         case "AkagiOT":
             bot = BotAkagiOt(settings.akagi_ot_url, settings.akagi_ot_apikey)
         case "MJAPI":

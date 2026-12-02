@@ -50,3 +50,7 @@ warning_radar_mockup.*
 warning_display_options.*
 dist_release/
 round3_hud.png
+
+# A-1 ONNX 导出产物（大文件，不入库；用 scripts/export_onnx.py 生成）
+models/*.onnx
+models/*.json

@@ -80,6 +80,9 @@ class LanStr:
     BROWSER_CHANNEL = "Browser engine"
     BROWSER_CHANNEL_OPTIONS = ["Bundled Chromium", "System Edge", "System Chrome", "Auto"]
     BROWSER_CHANNEL_TIP = "Restart required. Falls back to bundled Chromium if unavailable."
+    MODEL_BACKEND = "Inference backend"
+    MODEL_BACKEND_OPTIONS = ["torch (default)", "onnxruntime (light)", "auto"]
+    MODEL_BACKEND_TIP = "onnx needs a .onnx next to the .pth; falls back to torch automatically"
     HUD_STYLE_OPTIONS = ["Card (top-right)", "Side bar (left)", "Pill (bottom)"]
     HUD_THEME_OPTIONS = ["Jade green", "Azure blue", "Sakura pink", "Gold", "Mono gray"]
     HUD_RESTART_TIP = "HUD style/theme apply after restarting the browser"
@@ -256,6 +259,9 @@ class LanStrZHS(LanStr):
     BROWSER_CHANNEL = "浏览器内核"
     BROWSER_CHANNEL_OPTIONS = ["自带 Chromium", "系统 Edge", "系统 Chrome", "自动"]
     BROWSER_CHANNEL_TIP = "切换后需重启；系统浏览器不可用时自动回退自带 Chromium"
+    MODEL_BACKEND = "推理后端"
+    MODEL_BACKEND_OPTIONS = ["torch（默认）", "onnxruntime（轻量）", "自动"]
+    MODEL_BACKEND_TIP = "onnx 需与 .pth 同名的 .onnx 文件；不可用时自动回退 torch"
     HUD_STYLE_OPTIONS = ["悬浮玻璃卡 (右上)", "侧翼玻璃栏 (左侧)", "底部胶囊 (极简)"]
     HUD_THEME_OPTIONS = ["翡翠绿", "天青蓝", "樱花粉", "暗金", "素灰"]
     HUD_RESTART_TIP = "HUD 样式/主题在重启浏览器后生效"

@@ -1,0 +1,28 @@
+# MahjongCopilot —— 轻量运行时依赖（onnxruntime 后端）
+#
+# 用途：用 ONNX 模型推理替代 torch，依赖体积从 ~1.2GB 降到 ~54MB。
+# 前置：先把 .pth 导出为 .onnx（需要完整环境）：
+#     python scripts/export_onnx.py models/mortal_official.pth
+# 然后在设置里把「推理后端」改成 ONNX（或 auto）。
+#
+# 注意：onnxruntime 只做推理，导出仍需 requirements.txt 里的 torch + onnx。
+# 本文件不含 torch / sympy / networkx / CUDA 运行库。
+
+mitmproxy==10.2.4
+playwright==1.42.0
+protobuf>=4.25,<5
+requests
+numpy
+pillow
+--find-links https://github.com/shinkuan/Akagi/releases/expanded_assets/v0.1.1-libriichi
+riichi>=0.1.1
+tkhtmlview
+
+# ONNX 推理（CPU）
+onnxruntime>=1.17
+
+# 说明：
+# - tkinter 随 Python 自带，无需 pip 安装
+# - Chromium 由 playwright install chromium 安装（约 286MB）；
+#   若改用系统 Edge/Chrome（设置里的「浏览器内核」），可跳过该步骤
+# - 打包发布时无需包含 onnx 包（仅导出阶段使用），可再省约 54MB
